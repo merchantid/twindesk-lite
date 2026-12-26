@@ -2,7 +2,7 @@
 
 Satu mouse dan keyboard, clipboard teks, dan kirim file untuk dua komputer di jaringan yang sama. Satu program Rust kecil; setelannya halaman HTML yang dibuka di browser default (`http://127.0.0.1:47890`). Berbicara dengan protokol TwinDesk, jadi bisa berpasangan dengan TwinDesk Lite lain maupun TwinDesk versi lengkap (Windows, Mac).
 
-Belum ada: versi Mac, clipboard gambar, HP, audio, dan fitur TwinDesk lain.
+Belum ada: versi Mac ([rencananya](PLAN-MAC.md)), clipboard gambar, HP, audio, dan fitur TwinDesk lain.
 
 ## Pasang
 
