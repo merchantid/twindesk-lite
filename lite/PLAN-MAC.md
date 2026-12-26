@@ -16,7 +16,7 @@ Sampai selesai, Mac memakai TwinDesk versi lengkap, yang sudah bisa tersambung d
 |---|---|
 | `kvm.rs` | Tetap. Tidak tahu sistem operasi; bagian Mac mengisi trait `Os` yang sama. |
 | `files.rs`, `web.rs` | Hampir tetap; hanya panggilan `win::` yang diganti. |
-| `net.rs` | Tujuh tempat menulis `"os": "win"`: ganti dengan konstanta sesuai sistem. `swap` (Ctrl dan Cmd bertukar) menjadi "salah satu Mac, yang lain bukan". |
+| `net.rs` | Enam tempat menulis `"os": "win"`: ganti dengan konstanta sesuai sistem. `swap` (Ctrl dan Cmd bertukar) menjadi "salah satu Mac, yang lain bukan". |
 | `app.rs` | Folder data `~/Library/Application Support/TwinDeskLite`; nama komputer dari sistem. |
 | `main.rs` | Di Mac, thread utama harus untuk AppKit; tokio pindah ke thread lain. |
 | `win.rs` | Tetap untuk Windows. Fungsi yang dipakai modul lain disepakati sebagai satu antarmuka `platform`. |
