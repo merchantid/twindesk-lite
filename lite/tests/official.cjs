@@ -74,9 +74,10 @@ function lite(name, port, ui) {
   ok('Lite forgets it, and it knows');
 
   // --- the full TwinDesk is the host: Lite pairs with it, by address ---
-  // Homebrew's openssl.cnf puts v3 extensions on every certificate, which -x509v1 then can't undo:
-  // with no config at all the certificate comes out version 1, as the ones Macs make are.
-  const env = { ...process.env, MSYS_NO_PATHCONV: '1', ...(process.platform === 'win32' ? {} : { OPENSSL_CONF: '/dev/null' }) };
+  // Homebrew's openssl.cnf, and Git for Windows', put v3 extensions on every certificate, which
+  // -x509v1 then can't undo: with an empty config it comes out version 1, as the ones Macs make are.
+  const conf = path.join(root, 'empty.cnf'); fs.writeFileSync(conf, '');
+  const env = { ...process.env, MSYS_NO_PATHCONV: '1', OPENSSL_CONF: conf };
   // A Mac's own /usr/bin/openssl is LibreSSL, which has no -x509v1: take an OpenSSL 3 if one is about.
   const openssl = ['openssl', '/opt/homebrew/bin/openssl', '/usr/local/opt/openssl/bin/openssl']
     .find((o) => { try { return /^OpenSSL/.test(execFileSync(o, ['version'], { encoding: 'utf8', env })); } catch { return false; } });
