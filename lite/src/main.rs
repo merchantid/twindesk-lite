@@ -36,9 +36,7 @@ fn main() {
     }
     // Started again while it runs: its window, please.
     let Some(_one) = win::only_one(&app::sha(app::data_dir().to_string_lossy().to_lowercase().as_bytes())[..16]) else {
-        if has("--hidden") { return; }
-        let port = std::fs::read_to_string(app::data_dir().join("ui.port")).ok().and_then(|p| p.trim().parse().ok());
-        if let (Some(port), Some(c)) = (port, app::read_cfg()) { win::browse(&web::url(port, &c.ui_key)); }
+        if !has("--hidden") { open_page(); }
         return;
     };
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
@@ -47,7 +45,8 @@ fn main() {
     #[cfg(target_os = "macos")]
     {
         std::thread::spawn(move || { serve(rt, hidden); std::process::exit(0) });
-        flash::main_loop();
+        // Clicking the app again doesn't start a second Lite on a Mac: macOS tells this one instead.
+        flash::main_loop(open_page);
     }
     #[cfg(windows)]
     serve(rt, hidden);
@@ -59,6 +58,13 @@ fn serve(rt: tokio::runtime::Runtime, hidden: bool) {
         win::message(&format!("TwinDesk Lite tidak bisa jalan: {e}"), false);
     }
     rt.shutdown_timeout(Duration::from_millis(300));
+}
+
+/// The settings page in the browser, from what the running Lite wrote down: both the copy that was
+/// started on top of it and, on a Mac, this one when it is asked to show itself again.
+fn open_page() {
+    let port = std::fs::read_to_string(app::data_dir().join("ui.port")).ok().and_then(|p| p.trim().parse().ok());
+    if let (Some(port), Some(c)) = (port, app::read_cfg()) { win::browse(&web::url(port, &c.ui_key)); }
 }
 
 fn done(r: Result<(), String>) {

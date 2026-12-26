@@ -37,10 +37,11 @@ pub use mac::{main_loop, show};
 mod mac {
     use super::{Art, Flash, SECONDS};
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::{msg_send, MainThreadMarker, MainThreadOnly};
+    use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
+    use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
+    use objc2_foundation::{NSObject, NSObjectProtocol};
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSColorSpace,
-                        NSPanel, NSScreenSaverWindowLevel, NSView, NSWindowCollectionBehavior, NSWindowSharingType,
+                        NSApplicationDelegate, NSPanel, NSScreenSaverWindowLevel, NSView, NSWindowCollectionBehavior, NSWindowSharingType,
                         NSWindowStyleMask, NSWorkspace};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use std::cell::RefCell;
@@ -112,11 +113,37 @@ mod mac {
         }
     }
 
-    /// The main thread, for as long as Lite runs: a window lives nowhere else.
-    pub fn main_loop() -> ! {
+    /// Clicking an app that already runs doesn't start a second one here, the way it does on Windows:
+    /// macOS asks the running one to show itself. Without an answer, nothing at all would happen.
+    static SHOW: OnceLock<fn()> = OnceLock::new();
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "TwinDeskLiteDelegate"]
+        #[thread_kind = MainThreadOnly]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl NSApplicationDelegate for Delegate {
+            #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+            fn reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
+                if let Some(show) = SHOW.get() { show(); }
+                true
+            }
+        }
+    );
+
+    /// The main thread, for as long as Lite runs: a window lives nowhere else. `show`: the settings
+    /// page, for when macOS passes on a click of the app.
+    pub fn main_loop(show: fn()) -> ! {
         let mtm = MainThreadMarker::new().expect("the main thread");
+        let _ = SHOW.set(show);
         let app = NSApplication::sharedApplication(mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // may own windows, no Dock icon
+        let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(mtm), init] };
+        app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        std::mem::forget(delegate); // the app keeps no strong reference to it
         unsafe {
             let mut ctx: SourceContext = zeroed();
             ctx.perform = Some(woken);
