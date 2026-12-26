@@ -1,15 +1,25 @@
 // TwinDesk Lite. GPL-3.0, see LICENSE.
 //! One program: mouse, keyboard, clipboard and files between two computers, settings in the browser.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod app;
 mod files;
 mod flash;
+#[cfg(windows)]
 mod keys;
 mod kvm;
 mod net;
 mod setup;
+mod update;
 mod web;
+// One name, `win`, for whichever system this is: the modules above call `win::` either way.
+#[cfg(windows)]
+#[path = "win.rs"]
 mod win;
+#[cfg(target_os = "macos")]
+#[path = "mac.rs"]
+mod win;
+#[cfg(not(any(windows, target_os = "macos")))]
+compile_error!("TwinDesk Lite runs on Windows and macOS");
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,7 +42,19 @@ fn main() {
         return;
     };
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime");
-    if let Err(e) = rt.block_on(run(has("--hidden"))) {
+    let hidden = has("--hidden");
+    // macOS keeps its main thread for the crossing animation's window, so Lite itself runs beside it.
+    #[cfg(target_os = "macos")]
+    {
+        std::thread::spawn(move || { serve(rt, hidden); std::process::exit(0) });
+        flash::main_loop();
+    }
+    #[cfg(windows)]
+    serve(rt, hidden);
+}
+
+fn serve(rt: tokio::runtime::Runtime, hidden: bool) {
+    if let Err(e) = rt.block_on(run(hidden)) {
         log!("{e}");
         win::message(&format!("TwinDesk Lite tidak bisa jalan: {e}"), false);
     }
@@ -65,6 +87,7 @@ async fn run(hidden: bool) -> Result<(), String> {
     tokio::spawn(net::keep_connected(a.clone()));
     tokio::spawn(net::discover(a.clone()));
     tokio::spawn(web::serve(a.clone(), ui));
+    tokio::spawn(update::run());
     if app::env("PRINT_KEY").is_some() { println!("key {}", a.cfg().ui_key); }
     if !hidden { web::open(&a); }
     a.quit.notified().await;

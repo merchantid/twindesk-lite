@@ -99,11 +99,12 @@ impl App {
     pub fn load() -> App {
         let dir = data_dir();
         let _ = std::fs::create_dir_all(&dir);
+        let _ = own_only(&dir);
         let mut cfg = read_cfg().unwrap_or_default();
         if cfg.id.is_empty() {
             cfg.id = hex(16);
             cfg.ui_key = hex(32);
-            cfg.name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into());
+            cfg.name = this_computer();
         }
         App { dir, cfg: Mutex::new(cfg), live: Default::default(), sess: Mutex::new(None), input: OnceLock::new(), port: AtomicU16::new(0), ui_port: AtomicU16::new(0), fp: OnceLock::new(), poke: Notify::new(), quit: Notify::new() }
     }
@@ -120,7 +121,7 @@ impl App {
         let r = f(&mut c);
         let saved = serde_json::to_vec(&*c).ok().and_then(|j| win::seal(&j, true)).map(|s| {
             let tmp = self.dir.join("config.new");
-            std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, self.dir.join("config.bin")))
+            std::fs::write(&tmp, s).and_then(|_| own_only(&tmp)).and_then(|_| std::fs::rename(&tmp, self.dir.join("config.bin")))
         });
         if !matches!(saved, Some(Ok(()))) { log!("settings not saved: {saved:?}"); }
         r
@@ -155,8 +156,32 @@ pub fn read_cfg() -> Option<Cfg> {
 
 pub fn env(name: &str) -> Option<String> { std::env::var(format!("TDLITE_{name}")).ok().filter(|v| !v.is_empty()) }
 
+/// This computer's name, as the other one will show it.
+pub fn this_computer() -> String {
+    if let Ok(n) = std::env::var("COMPUTERNAME") { return n; } // Windows, and the tests on both
+    #[cfg(not(windows))]
+    if let Ok(o) = std::process::Command::new("/usr/sbin/scutil").arg("--get").arg("ComputerName").output() {
+        let n = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        if !n.is_empty() { return n; }
+    }
+    "Mac".into()
+}
+
 pub fn data_dir() -> PathBuf {
-    env("DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("TwinDeskLite"))
+    if let Some(d) = env("DIR") { return d.into(); }
+    #[cfg(windows)]
+    { PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("TwinDeskLite") }
+    // Mac: no Keychain (it asks again after every unsigned update); the file is the person's own.
+    #[cfg(not(windows))]
+    { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join("Library/Application Support/TwinDeskLite") }
+}
+
+/// Only this person may read it: the keys and the pairing token are in there.
+pub fn own_only(p: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    { std::fs::set_permissions(p, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(if p.is_dir() { 0o700 } else { 0o600 })) }
+    #[cfg(not(unix))]
+    { let _ = p; Ok(()) }
 }
 
 pub fn write_log(s: &str) {

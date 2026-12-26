@@ -3,7 +3,7 @@
 //! browser in the address after '#'. The page sends it as a header, so no other website can act here.
 use crate::app::*;
 use crate::kvm::{Mode, Side};
-use crate::{files, net, setup, win};
+use crate::{files, net, setup, update, win};
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
 use axum::http::{header, StatusCode};
@@ -49,13 +49,30 @@ async fn key(State(app): A, r: Request, next: Next) -> Response {
     if given == Some(sha(app.cfg().ui_key.as_bytes())) { next.run(r).await } else { StatusCode::UNAUTHORIZED.into_response() }
 }
 
+/// The page is its own file, read when the browser asks for it: HTML changes far more often than the
+/// Rust does, so editing it and reloading is enough, no rebuild. `TDLITE_UI` points at a folder;
+/// otherwise the one this build carries (`Resources/ui` in the Mac app, `ui` beside the exe). The copy
+/// inside the binary is the last resort, so a lone exe still has a settings page.
+fn ui_page() -> Option<String> {
+    let mut dirs: Vec<std::path::PathBuf> = env("UI").map(Into::into).into_iter().collect();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            dirs.push(d.join("../Resources/ui"));
+            dirs.push(d.join("ui"));
+        }
+    }
+    if cfg!(debug_assertions) { dirs.push("ui".into()); } // cargo run, from the crate's own folder
+    dirs.iter().find_map(|d| std::fs::read_to_string(d.join("index.html")).ok())
+}
+
 async fn page() -> impl IntoResponse {
     ([(header::CACHE_CONTROL, "no-store"), (header::X_FRAME_OPTIONS, "DENY"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
       (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")],
-     Html(include_str!("../ui/index.html")))
+     Html(ui_page().unwrap_or_else(|| include_str!("../ui/index.html").to_string())))
 }
 
 async fn state(State(app): A) -> Json<Value> {
+    let perms = win::permissions(); // Mac: Accessibility and Input Monitoring, both true elsewhere
     let sess = app.sess().is_some();
     let c = app.cfg().clone();
     let mut l = app.live();
@@ -64,10 +81,11 @@ async fn state(State(app): A) -> Json<Value> {
     let mut near: Vec<Value> = l.found.iter().map(|(id, f)| json!({"id": id, "name": f.name, "os": f.os, "address": f.address.to_string()})).collect();
     near.sort_by_key(|d| d["name"].as_str().unwrap_or("").to_lowercase());
     Json(json!({
-        "name": c.name, "version": env!("CARGO_PKG_VERSION"), "link": link, "note": l.note, "rtt": l.rtt,
+        "name": c.name, "version": env!("CARGO_PKG_VERSION"), "update": update::ready(), "link": link, "note": l.note, "rtt": l.rtt,
         "peer": c.peer.as_ref().map(|p| json!({"id": p.id, "name": p.name, "os": p.os, "near": l.found.contains_key(&p.id)})),
         "pair": l.pair.as_ref().map(|p| json!({"host": p.host, "phase": p.phase, "name": p.name, "code": p.code, "error": p.error})),
         "near": near, "side": c.side, "mouse": c.mouse, "clip": c.clip, "files": c.files, "autostart": setup::autostart(),
+        "os": net::OS, "perms": {"ax": perms.0, "input": perms.1},
         "mode": match l.mode { Some(Mode::Driving) => "driving", Some(Mode::Driven) => "driven", _ => "home" }, "kvmNote": l.kvm_note,
         "xfers": l.xfers.iter().map(|x| { let mut v = json!(x); v["open"] = json!(x.path.is_some()); v }).collect::<Vec<_>>(),
     }))
@@ -131,6 +149,8 @@ async fn act(State(app): A, Json(m): Json<Value>) -> Response {
             let p = app.live().xfers.iter().find(|x| Some(x.n) == m["n"].as_u64()).and_then(|x| x.path.clone());
             match p.filter(|p| p.exists()) { Some(p) => win::reveal(&p), None => return no("File sudah dipindah atau dihapus") }
         }
+        "privacy" => win::open_privacy(m["which"].as_str().unwrap_or("")),
+        "update" => return match update::install() { Ok(()) => { app.quit.notify_one(); yes() } Err(e) => no(&e) },
         "quit" => app.quit.notify_one(),
         _ => return no("?"),
     }
@@ -147,7 +167,7 @@ fn set(app: &App, m: &Value) -> Response {
     if let Some(on) = m["mouse"].as_bool() { app.edit(|c| c.mouse = on); say(json!({"t": "kvm.link", "on": on})); }
     if let Some(on) = m["clip"].as_bool() { app.edit(|c| c.clip = on); say(json!({"t": "clip.policy", "accept": on, "images": false, "queue": false})); }
     if let Some(on) = m["files"].as_bool() { app.edit(|c| c.files = on); }
-    if let Some(on) = m["autostart"].as_bool() { if !setup::set_autostart(on) { return no("Windows menolak pengaturan ini"); } }
+    if let Some(on) = m["autostart"].as_bool() { if !setup::set_autostart(on) { return no("Pengaturan ini ditolak"); } }
     if let Some(n) = m["name"].as_str().map(str::trim).filter(|n| !n.is_empty()) { app.edit(|c| c.name = n.chars().filter(|c| !c.is_control()).take(64).collect()); }
     app.apply_input();
     yes()

@@ -50,6 +50,13 @@ summary{cursor:pointer;color:var(--dim)}
 <main>
   <section id="off" hidden><h1 id="offT"></h1><p id="offP"></p></section>
 
+  <section id="perms" hidden>
+    <h2 style="margin:0 0 8px">Izin macOS</h2>
+    <p class="bad" id="permsP"></p>
+    <p>Setelah mengizinkan, matikan lalu buka lagi TwinDesk Lite.</p>
+    <div class="actions"><button id="permAx" hidden>Buka Aksesibilitas</button><button id="permIn" hidden>Buka Pemantauan Masukan</button></div>
+  </section>
+
   <section id="pair" hidden>
     <h1 id="pairT"></h1><p id="pairP"></p>
     <div class="code" id="code" hidden></div>
@@ -98,9 +105,10 @@ summary{cursor:pointer;color:var(--dim)}
 
   <details id="more" hidden><summary>Lainnya</summary>
     <div class="rows" style="margin-top:12px">
-      <label class="row"><span>Jalankan saat Windows menyala</span><input type="checkbox" class="sw" data-set="autostart"></label>
+      <label class="row"><span id="autoT">Jalankan saat komputer menyala</span><input type="checkbox" class="sw" data-set="autostart"></label>
       <form class="row" id="nameF"><input type="text" id="name" aria-label="Nama komputer ini" maxlength="64" autocomplete="off" spellcheck="false"><button>Ganti nama</button></form>
     </div>
+    <div class="actions" id="upd" hidden><button id="update">Pasang pembaruan</button><span id="updT" style="font-size:13px;align-self:center"></span></div>
     <div class="actions"><button id="forget">Lupakan komputer lain</button><button id="quit">Matikan TwinDesk Lite</button></div>
     <p id="ver" style="font-size:13px;margin-top:16px"></p>
   </details>
@@ -129,15 +137,16 @@ async function act(o) {
   catch (e) { say(e instanceof TypeError ? 'TwinDesk Lite tidak berjalan' : e.message); refresh(); return null; }
 }
 
-function off(t, p) { for (const s of ['pair', 'find', 'have', 'more']) show(s, false); show('off', true); text('offT', t); text('offP', p); }
+function off(t, p) { for (const s of ['pair', 'find', 'have', 'more', 'perms']) show(s, false); show('off', true); text('offT', t); text('offP', p); }
 
+let told = false; // the update is pointed out once, then it stays where the person left it
 let busy = false, again = false;
 async function refresh() {
   if (quitting) return;
   if (busy) { again = true; return; }
   busy = true;
   try { S = await api('state'); draw(); }
-  catch (e) { off(e.key ? 'Buka dari Start Menu' : 'TwinDesk Lite tidak berjalan', e.key ? 'Halaman ini hanya bisa dibuka lewat TwinDesk Lite di Start Menu.' : 'Jalankan TwinDesk Lite dari Start Menu. Halaman ini akan tersambung sendiri.'); }
+  catch (e) { off(e.key ? 'Buka lewat TwinDesk Lite' : 'TwinDesk Lite tidak berjalan', e.key ? 'Halaman ini hanya bisa dibuka dari TwinDesk Lite sendiri.' : 'Jalankan lagi TwinDesk Lite. Halaman ini akan tersambung sendiri.'); }
   busy = false;
   if (again) { again = false; refresh(); }
 }
@@ -157,6 +166,14 @@ const OS = { mac: 'Mac', win: 'Windows', linux: 'Linux' };
 function draw() {
   const { pair: p, peer, link } = S;
   show('off', false);
+  const miss = S.perms ? [S.perms.ax ? '' : 'Aksesibilitas', S.perms.input ? '' : 'Pemantauan Masukan'].filter(Boolean) : [];
+  show('perms', miss.length > 0);
+  if (miss.length) {
+    text('permsP', 'Mouse dan keyboard belum bisa dibagi: TwinDesk Lite butuh ' + miss.join(' dan ') + ' di System Settings › Privacy & Security.');
+    show('permAx', !S.perms.ax);
+    show('permIn', !S.perms.input);
+  }
+  text('autoT', 'Jalankan saat ' + (S.os === 'mac' ? 'Mac' : 'Windows') + ' menyala');
   show('pair', !!p);
   show('find', !p && !peer);
   show('have', !p && !!peer);
@@ -205,6 +222,8 @@ function draw() {
   for (const i of document.querySelectorAll('[data-set]')) i.checked = S[i.dataset.set];
   if (document.activeElement !== $('name')) $('name').value = S.name;
   show('forget', !!peer);
+  show('upd', !!S.update);
+  if (S.update) { text('updT', 'versi ' + S.update + ' sudah diunduh'); if (!told) { told = true; $('more').open = true; } }
   text('ver', 'TwinDesk Lite ' + S.version + '. Dibuat dari TwinDesk oleh inukaasith, lisensi GPL-3.0.');
 }
 
@@ -213,7 +232,15 @@ $('pairNo').onclick = () => act({ do: 'answer', ok: false });
 $('connect').onclick = async () => { if (await act({ do: 'connect' }) && S.link === 'waiting') say('Meminta ' + S.peer.name + ' menyambung…'); };
 $('disconnect').onclick = () => act({ do: 'disconnect' });
 $('forget').onclick = () => { if (confirm('Lupakan ' + S.peer.name + '? Untuk tersambung lagi, kodenya perlu disamakan dari awal.')) act({ do: 'forget' }); };
-$('quit').onclick = async () => { quitting = true; if (await act({ do: 'quit' })) off('TwinDesk Lite dimatikan', 'Jalankan lagi dari Start Menu kapan saja. Jendela ini boleh ditutup.'); else quitting = false; };
+$('permAx').onclick = () => act({ do: 'privacy', which: 'accessibility' });
+$('permIn').onclick = () => act({ do: 'privacy', which: 'input' });
+$('update').onclick = async () => {
+  if (!confirm('Pasang versi ' + S.update + '? TwinDesk Lite berhenti sebentar, lalu jalan lagi sendiri.')) return;
+  quitting = true;
+  if (await act({ do: 'update' })) off('TwinDesk Lite sedang diperbarui', 'Versi barunya terbuka sendiri sebentar lagi. Jendela ini boleh ditutup.');
+  else quitting = false;
+};
+$('quit').onclick = async () => { quitting = true; if (await act({ do: 'quit' })) off('TwinDesk Lite dimatikan', 'Jalankan lagi kapan saja. Jendela ini boleh ditutup.'); else quitting = false; };
 $('ipF').onsubmit = (e) => { e.preventDefault(); act({ do: 'pair', address: $('ip').value }); };
 $('nameF').onsubmit = (e) => { e.preventDefault(); $('name').blur(); act({ do: 'set', name: $('name').value }).then((r) => r && say('Nama disimpan')); };
 $('map').onclick = (e) => { const s = e.target.closest('button'); if (s) act({ do: 'set', side: s.dataset.side }); };

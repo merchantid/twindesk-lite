@@ -4,9 +4,11 @@ const { spawn } = require('child_process'), fs = require('fs'), os = require('os
 const exe = path.resolve(process.argv[2]), out = path.resolve(process.argv[3]); fs.mkdirSync(out, { recursive: true });
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tdpage-')), procs = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((p) => fs.existsSync(p));
+const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium'].find((p) => fs.existsSync(p));
 const lite = (name, port, ui) => new Promise((y) => {
-  const p = spawn(exe, ['run'], { env: { ...process.env, COMPUTERNAME: name, TDLITE_DIR: path.join(root, name), TDLITE_PORT: port, TDLITE_UI_PORT: ui, TDLITE_DOWNLOADS: path.join(root, name + '-dl'), TDLITE_NO_INPUT: '1', TDLITE_QUIET: '1', TDLITE_SHOW_SELF: '1', TDLITE_PRINT_KEY: '1' }, stdio: ['ignore', 'pipe', 'ignore'] });
+  const p = spawn(exe, ['run'], { env: { ...process.env, COMPUTERNAME: name, TDLITE_DIR: path.join(root, name), TDLITE_PORT: port, TDLITE_UI_PORT: ui, TDLITE_DOWNLOADS: path.join(root, name + '-dl'), TDLITE_NO_INPUT: '1', TDLITE_QUIET: '1', TDLITE_NO_UPDATE: '1', TDLITE_SHOW_SELF: '1', TDLITE_PRINT_KEY: '1' }, stdio: ['ignore', 'pipe', 'ignore'] });
   procs.push(p); p.stdout.on('data', (d) => { const m = /key ([0-9a-f]{64})/.exec(d); if (m) y(`http://127.0.0.1:${ui}/#${m[1]}`); });
 });
 const get = (u, method = 'GET') => new Promise((y, n) => http.request(u, { method }, (r) => { let t = ''; r.on('data', (d) => { t += d; }); r.on('end', () => y(JSON.parse(t))); }).on('error', n).end());

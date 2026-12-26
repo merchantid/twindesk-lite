@@ -1,6 +1,6 @@
 # Rencana: TwinDesk Lite untuk Mac
 
-Status: **belum dikerjakan** (ditulis 26 Desember 2026). Lite baru berjalan di Windows; `cargo build` di Mac gagal karena `win.rs`, `flash.rs`, dan `setup.rs` memakai API Windows.
+Status: **sudah dikerjakan, kecuali animasi perpindahan** (26 Desember 2026). Tahap 1 sampai 5 selesai: Lite dibangun dan diuji di Mac ini (`cargo test`, `tests/two.mjs`, `tests/official.cjs`, `tests/page.cjs` lolos), dan `./build-mac.sh` menghasilkan `out/TwinDesk Lite.app`. Yang masih kurang ada di "Belum selesai" di bawah; daftar uji manual masih perlu dua komputer sungguhan.
 
 ## Tujuan
 
@@ -9,6 +9,12 @@ Satu aplikasi kecil, `TwinDesk Lite.app`, dengan fitur dan halaman setelan yang 
 Tidak termasuk: clipboard gambar, HP, audio, layar kedua, App Store, notarisasi Apple.
 
 Sampai selesai, Mac memakai TwinDesk versi lengkap, yang sudah bisa tersambung dengan Lite di Windows.
+
+## Belum selesai
+
+- **Animasi perpindahan** (tahap 4). Gambarnya (`Art` di `flash.rs`) dipakai bersama dan tetap diuji; jendelanya baru ada di Windows, jadi di Mac perpindahan berlangsung tanpa animasi. Butuh `NSWindow` di thread utama, yang berarti tokio pindah thread — satu-satunya alasan `main.rs` harus berubah.
+- **Tombol volume, kecerahan, dan media dari komputer lain**: macOS hanya menurut pada `NX_SYSDEFINED` (lihat `Inject.swift`), yang tidak bisa dibuat dengan CGEvent saja. Tombolnya di Mac sendiri tetap jalan seperti biasa.
+- **Caps Lock** dari komputer lain mengubah penanda huruf besar, tidak lampunya (itu perlu klien HID di IOKit).
 
 ## Yang berubah di kode
 
@@ -33,11 +39,13 @@ Ketergantungan `windows-sys` sudah khusus Windows. Mac menambah crate `objc2` da
 Buat antarmuka `platform` dan pindahkan pemakaian `win::` ke sana. Perilaku di Windows tidak boleh berubah.
 
 **Selesai bila:** semua uji Windows di README tetap lolos, dan uji `kvm`, `net`, `files` bisa dikompilasi di Mac.
+**Hasil:** tidak jadi trait `platform`; `main.rs` memilih `win.rs` atau `mac.rs` dengan nama modul yang sama (`mod win`), jadi `files.rs`, `web.rs`, dan `net.rs` tidak berubah sama sekali.
 
 ### 2. Lite jalan di Mac tanpa mouse
 Jaringan, penyandingan, file, dan halaman setelan. Kunci dan token disimpan di berkas dengan izin `0600`, seperti TwinDesk versi lengkap; Keychain dihindari karena bisa bertanya lagi setiap pembaruan yang tidak ditandatangani.
 
 **Selesai bila:** `tests/two.mjs` lolos di Mac (skripnya perlu menerima nama program tanpa `.exe`), dan file terkirim dua arah antara Mac dan PC.
+**Hasil:** lolos. Dua hal yang perlu diperbaiki di luar dugaan: socket penemuan butuh `SO_REUSEPORT` (bukan hanya `SO_REUSEADDR`) supaya dua Lite bisa jalan bersama di satu Mac, dan `tests/official.cjs` perlu OpenSSL 3 tanpa berkas konfigurasi (LibreSSL bawaan Mac tidak bisa membuat sertifikat versi 1).
 
 ### 3. Mouse, keyboard, clipboard
 Acuan: `mac-helper/Sources/macshare-helper/`.
@@ -55,6 +63,7 @@ Acuan: `mac-helper/Sources/macshare-helper/`.
 Pointer dan tombol harus selalu kembali normal bila Lite berhenti, sambungan putus, atau layar terkunci. Kolom kata sandi (*secure input*) menyembunyikan ketikan dari aplikasi lain, jadi di situ keyboard Mac bisa tidak terkirim.
 
 **Selesai bila:** daftar uji manual di bawah lolos.
+**Hasil:** semuanya ada di `mac.rs` (tap, suntikan, tabel tombol, ISO, clipboard dengan tipe rahasia). Belum diuji dengan PC sungguhan.
 
 ### 4. Aplikasi, izin, dan animasi
 - `build-mac.sh` membuat `TwinDesk Lite.app`: tanpa ikon Dock (`LSUIElement`), dengan `NSLocalNetworkUsageDescription`.
@@ -64,11 +73,13 @@ Pointer dan tombol harus selalu kembali normal bila Lite berhenti, sambungan put
 - Animasi perpindahan: `NSWindow` tembus klik, tidak ikut terekam layar.
 
 **Selesai bila:** Mac yang belum pernah memakai Lite bisa memasang, memberi izin, dan tersambung hanya dengan mengikuti layar.
+**Hasil:** `build-mac.sh`, LaunchAgent, dan halaman izin sudah ada; animasinya belum (lihat "Belum selesai").
 
 ### 5. Build otomatis
 Workflow GitHub Actions khusus Lite, dijalankan manual supaya hemat kuota: uji di macOS dan Windows, lalu hasilkan `.app` dalam zip dan `TwinDeskLite-Setup.exe`.
 
 **Selesai bila:** kedua berkas dari Actions bisa dijalankan di komputer sungguhan.
+**Hasil:** `.github/workflows/build-lite.yml`, dijalankan manual. Aplikasi dari Actions ditandatangani sertifikat sekali pakai milik runner, jadi izinnya harus diberikan lagi; rilis dibangun di Mac dengan sertifikat yang tetap.
 
 ## Flow build di Mac
 
@@ -113,8 +124,8 @@ Actions tidak bisa menguji ini; perlu Mac dan PC sungguhan.
 | Aplikasi hasil unduhan diblokir Gatekeeper | Untuk pemakaian internal, izinkan manual sekali di **Privacy & Security**. Build langsung di Mac tidak terkena. Solusi penuh: Apple Developer ID dan notarisasi (berbayar) |
 | Pointer tersembunyi memakai API tidak resmi yang bisa berubah | Bila gagal, pointer tetap terlihat diam; perpindahan tetap jalan |
 
-## Yang perlu diputuskan
+## Yang sudah diputuskan
 
-1. **Chip Mac:** Apple Silicon saja, atau Intel juga (satu aplikasi untuk keduanya, ukurannya sekitar dua kali)?
-2. **Versi macOS** terendah yang didukung?
-3. **Apple Developer ID:** ada, atau cukup sertifikat buatan sendiri?
+1. **Chip Mac:** `./build-mac.sh` membangun untuk chip Mac yang dipakai; `./build-mac.sh universal` menggabungkan Apple Silicon dan Intel. Actions memakai yang universal.
+2. **Versi macOS:** 13 Ventura ke atas, sama dengan TwinDesk versi lengkap.
+3. **Tanda tangan:** sertifikat buatan sendiri (`~/.twindesk-signing`, dipakai bersama build Mac yang lengkap), supaya izin macOS tetap berlaku sesudah pembaruan. `MAC_IDENTITY` dipakai kalau suatu saat ada Developer ID.

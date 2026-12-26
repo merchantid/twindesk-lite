@@ -22,7 +22,7 @@ const ok = (t) => console.log('ok  ' + t);
 
 function lite(name, port, ui) {
   const L = { down: path.join(root, name + '-dl') };
-  L.p = spawn(exe, ['run'], { env: { ...process.env, COMPUTERNAME: name, TDLITE_DIR: path.join(root, name), TDLITE_PORT: port, TDLITE_UI_PORT: ui, TDLITE_DOWNLOADS: L.down, TDLITE_NO_INPUT: '1', TDLITE_QUIET: '1', TDLITE_PRINT_KEY: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  L.p = spawn(exe, ['run'], { env: { ...process.env, COMPUTERNAME: name, TDLITE_DIR: path.join(root, name), TDLITE_PORT: port, TDLITE_UI_PORT: ui, TDLITE_DOWNLOADS: L.down, TDLITE_NO_INPUT: '1', TDLITE_QUIET: '1', TDLITE_NO_UPDATE: '1', TDLITE_PRINT_KEY: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
   L.ready = new Promise((y) => L.p.stdout.on('data', (d) => { const m = /key ([0-9a-f]{64})/.exec(d); if (m) { L.key = m[1]; y(); } }));
   L.req = (p, method = 'GET', body) => new Promise((y, n) => { const r = http.request({ host: '127.0.0.1', port: ui, path: p, method, headers: { 'x-key': L.key, 'content-type': 'application/json' } }, (s) => { let t = ''; s.on('data', (d) => { t += d; }); s.on('end', () => { try { y(JSON.parse(t)); } catch { y(t); } }); }); r.on('error', n); r.end(body); });
   L.state = () => L.req('/api/state');
@@ -74,10 +74,16 @@ function lite(name, port, ui) {
   ok('Lite forgets it, and it knows');
 
   // --- the full TwinDesk is the host: Lite pairs with it, by address ---
-  const env = { ...process.env, MSYS_NO_PATHCONV: '1' };
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-x509v1', '-days', '2', '-subj', '/CN=t', '-keyout', path.join(root, 'k.pem'), '-out', path.join(root, 'c.pem')], { stdio: 'ignore', env });
-  execFileSync('openssl', ['pkcs12', '-export', '-inkey', path.join(root, 'k.pem'), '-in', path.join(root, 'c.pem'), '-out', path.join(root, 'i.pfx'), '-passout', 'pass:x'], { stdio: 'ignore', env });
-  assert.equal(fs.readFileSync(path.join(root, 'c.pem'), 'utf8').length > 0 && /Version: 1 /.test(execFileSync('openssl', ['x509', '-in', path.join(root, 'c.pem'), '-noout', '-text'], { env })), true, 'a certificate like the ones Macs make');
+  // Homebrew's openssl.cnf puts v3 extensions on every certificate, which -x509v1 then can't undo:
+  // with no config at all the certificate comes out version 1, as the ones Macs make are.
+  const env = { ...process.env, MSYS_NO_PATHCONV: '1', ...(process.platform === 'win32' ? {} : { OPENSSL_CONF: '/dev/null' }) };
+  // A Mac's own /usr/bin/openssl is LibreSSL, which has no -x509v1: take an OpenSSL 3 if one is about.
+  const openssl = ['openssl', '/opt/homebrew/bin/openssl', '/usr/local/opt/openssl/bin/openssl']
+    .find((o) => { try { return /^OpenSSL/.test(execFileSync(o, ['version'], { encoding: 'utf8', env })); } catch { return false; } });
+  assert.ok(openssl, 'needs OpenSSL 3 (on a Mac: brew install openssl)');
+  execFileSync(openssl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-x509v1', '-days', '2', '-subj', '/CN=t', '-keyout', path.join(root, 'k.pem'), '-out', path.join(root, 'c.pem')], { stdio: 'ignore', env });
+  execFileSync(openssl, ['pkcs12', '-export', '-inkey', path.join(root, 'k.pem'), '-in', path.join(root, 'c.pem'), '-out', path.join(root, 'i.pfx'), '-passout', 'pass:x'], { stdio: 'ignore', env });
+  assert.equal(fs.readFileSync(path.join(root, 'c.pem'), 'utf8').length > 0 && /Version: 1 /.test(execFileSync(openssl, ['x509', '-in', path.join(root, 'c.pem'), '-noout', '-text'], { env })), true, 'a certificate like the ones Macs make');
   const fp = P.normFingerprint(new crypto.X509Certificate(fs.readFileSync(path.join(root, 'c.pem'))).fingerprint256);
   const server = new Server({ pfx: fs.readFileSync(path.join(root, 'i.pfx')), passphrase: 'x' });
   const pairing = new Pairing(server, { id: 'official-2', name: 'TUAN', fp });

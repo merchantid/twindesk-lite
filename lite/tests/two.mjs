@@ -1,14 +1,14 @@
 // Two Lites on this computer: pairing, session, files, disconnecting, forgetting. No mouse, no clipboard, no browser.
 // node tests/two.mjs [path to the exe]
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import assert from 'node:assert/strict';
 
-const exe = resolve(process.argv[2] || 'target/debug/twindesk-lite.exe');
+const exe = resolve(process.argv[2] || ('target/debug/twindesk-lite' + (process.platform === 'win32' ? '.exe' : '')));
 const root = mkdtempSync(join(tmpdir(), 'tdlite-'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const procs = [];
@@ -16,7 +16,7 @@ const procs = [];
 class Lite {
   constructor(name, port, ui) { Object.assign(this, { name, port, ui, dir: join(root, name), down: join(root, name + '-downloads') }); }
   start() {
-    this.p = spawn(exe, ['run'], { env: { ...process.env, COMPUTERNAME: this.name, TDLITE_DIR: this.dir, TDLITE_PORT: this.port, TDLITE_UI_PORT: this.ui, TDLITE_DOWNLOADS: this.down, TDLITE_NO_INPUT: '1', TDLITE_QUIET: '1', TDLITE_SHOW_SELF: '1', TDLITE_PRINT_KEY: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
+    this.p = spawn(exe, ['run'], { env: { ...process.env, COMPUTERNAME: this.name, TDLITE_DIR: this.dir, TDLITE_PORT: this.port, TDLITE_UI_PORT: this.ui, TDLITE_DOWNLOADS: this.down, TDLITE_NO_INPUT: '1', TDLITE_QUIET: '1', TDLITE_NO_UPDATE: '1', TDLITE_SHOW_SELF: '1', TDLITE_PRINT_KEY: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
     procs.push(this.p);
     return new Promise((y) => this.p.stdout.on('data', (d) => { const m = /key ([0-9a-f]{64})/.exec(d); if (m) { this.key = m[1]; y(); } }));
   }
@@ -105,7 +105,9 @@ try {
   b.p.kill(); await a.until('lost', (x) => x.link === 'connecting');
   await b.start(); await a.until('again', (x) => x.link === 'connected', 15000);
   ok('comes back by itself after the other one restarted');
-  assert.ok(!readFileSync(join(a.dir, 'config.bin')).includes('LAPTOP'));
+  // Windows seals the settings for its user (DPAPI); a Mac keeps them in a file only its owner reads.
+  if (process.platform === 'win32') assert.ok(!readFileSync(join(a.dir, 'config.bin')).includes('LAPTOP'));
+  else assert.equal(statSync(join(a.dir, 'config.bin')).mode & 0o777, 0o600);
 
   await b.do({ do: 'forget' }); await a.until('forgotten', (x) => x.link === 'none' && !x.peer);
   ok('forgetting ends it on both');

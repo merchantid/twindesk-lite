@@ -17,7 +17,7 @@ let p, code = 0, start;
   if (idle < 30000) { console.log(`not run: this computer was used ${Math.round(idle / 1000)} s ago`); code = 3; return; }
   start = await pos();
   const ui = 47992; let key;
-  p = spawn(path.resolve(process.argv[2]), ['run'], { env: { ...process.env, TDLITE_DIR: path.join(root, 'a'), TDLITE_PORT: 47991, TDLITE_UI_PORT: ui, TDLITE_QUIET: '1', TDLITE_PRINT_KEY: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  p = spawn(path.resolve(process.argv[2]), ['run'], { env: { ...process.env, TDLITE_DIR: path.join(root, 'a'), TDLITE_PORT: 47991, TDLITE_UI_PORT: ui, TDLITE_QUIET: '1', TDLITE_NO_UPDATE: '1', TDLITE_PRINT_KEY: '1' }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((y) => p.stdout.on('data', (d) => { const m = /key ([0-9a-f]{64})/.exec(d); if (m) { key = m[1]; y(); } }));
   const req = (u, body) => new Promise((y, n) => { const r = http.request({ host: '127.0.0.1', port: ui, path: u, method: body ? 'POST' : 'GET', headers: { 'x-key': key, 'content-type': 'application/json' } }, (s) => { let t = ''; s.on('data', (d) => { t += d; }); s.on('end', () => y(JSON.parse(t))); }); r.on('error', n); r.end(body && JSON.stringify(body)); });
   await req('/api/do', { do: 'set', clip: false, side: 'left' }); // the clipboard is left alone

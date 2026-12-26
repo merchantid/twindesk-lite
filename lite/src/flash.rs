@@ -1,22 +1,275 @@
 // TwinDesk Lite. GPL-3.0. The look of windows-helper/src/Flash.cs of TwinDesk.
 //! The crossing animation: a glow along the edge the pointer goes through, and a ring where it leaves (closing in)
-//! or arrives (spreading out). On a thread of its own, so drawing never holds up the mouse; between crossings it
-//! only waits, without a window. Not shown when Windows' animation effects are off.
+//! or arrives (spreading out). Off the mouse's own thread, so drawing never holds it up; between crossings it
+//! only waits, without a window. Left out when the system is set to go easy on animation.
 use crate::kvm::{Mon, Side};
+#[cfg(windows)]
+use std::sync::mpsc::{channel, Sender};
+#[cfg(windows)]
 use std::mem::{size_of, zeroed};
+#[cfg(windows)]
 use std::ptr::{null, null_mut};
-use std::sync::mpsc::{channel, Receiver, Sender};
+#[cfg(windows)]
+use std::sync::mpsc::Receiver;
+#[cfg(windows)]
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::*;
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Dwm::{DwmFlush, DwmGetColorizationColor};
+#[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const SECONDS: f64 = 0.72;
 
 pub struct Flash { pub at: (i32, i32), pub side: Option<Side>, pub leaving: bool, pub mon: Mon }
 
+#[cfg(not(windows))]
+pub use mac::{main_loop, show};
+
+/// macOS: AppKit's windows belong to the main thread, so `main_loop()` keeps it and `show()` only hands
+/// the crossing over. Its timer runs while a crossing plays and not a tick longer.
+#[cfg(not(windows))]
+mod mac {
+    use super::{Art, Flash, SECONDS};
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{msg_send, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSColorSpace,
+                        NSPanel, NSScreenSaverWindowLevel, NSView, NSWindowCollectionBehavior, NSWindowSharingType,
+                        NSWindowStyleMask, NSWorkspace};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use std::cell::RefCell;
+    use std::ffi::c_void;
+    use std::mem::zeroed;
+    use std::ptr::null_mut;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+
+    const FPS: f64 = 1.0 / 60.0;
+    const ACCENT: u32 = 0x0078D7; // if the system won't say which colour it likes
+
+    type Ref = *mut c_void;
+
+    #[repr(C)]
+    struct CGRect { x: f64, y: f64, w: f64, h: f64 }
+
+    #[repr(C)]
+    struct SourceContext {
+        version: isize, info: *mut c_void,
+        retain: *const c_void, release: *const c_void, copy_description: *const c_void,
+        equal: *const c_void, hash: *const c_void, schedule: *const c_void, cancel: *const c_void,
+        perform: Option<unsafe extern "C" fn(*mut c_void)>,
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(r: Ref);
+        fn CFRunLoopGetCurrent() -> Ref;
+        fn CFRunLoopAddSource(rl: Ref, src: Ref, mode: Ref);
+        fn CFRunLoopSourceCreate(alloc: Ref, order: isize, ctx: *mut SourceContext) -> Ref;
+        fn CFRunLoopSourceSignal(src: Ref);
+        fn CFRunLoopWakeUp(rl: Ref);
+        fn CFRunLoopAddTimer(rl: Ref, t: Ref, mode: Ref);
+        fn CFRunLoopTimerCreate(alloc: Ref, fire: f64, interval: f64, flags: u32, order: isize,
+                                cb: unsafe extern "C" fn(Ref, *mut c_void), ctx: *mut c_void) -> Ref;
+        fn CFRunLoopTimerInvalidate(t: Ref);
+        fn CFAbsoluteTimeGetCurrent() -> f64;
+        static kCFRunLoopCommonModes: Ref;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayBounds(d: u32) -> CGRect;
+        fn CGColorSpaceCreateDeviceRGB() -> Ref;
+        fn CGColorSpaceRelease(s: Ref);
+        fn CGBitmapContextCreate(data: *mut c_void, w: usize, h: usize, bits: usize, row: usize, space: Ref, info: u32) -> Ref;
+        fn CGBitmapContextCreateImage(c: Ref) -> Ref;
+        fn CGContextRelease(c: Ref);
+        fn CGImageRelease(i: Ref);
+    }
+
+    /// The crossing waiting to be shown; only the newest one is worth playing.
+    static NEXT: Mutex<Option<Flash>> = Mutex::new(None);
+    /// The main run loop and the source that wakes it, as plain numbers: pointers aren't `Send`.
+    static WAKE: OnceLock<(usize, usize)> = OnceLock::new();
+
+    thread_local! { static PLAY: RefCell<Option<Play>> = const { RefCell::new(None) }; }
+
+    /// From any thread: show this crossing. Signalling the run loop is all macOS lets us do from here.
+    pub fn show(f: Flash) {
+        if let Ok(mut next) = NEXT.lock() { *next = Some(f); }
+        if let Some(&(rl, src)) = WAKE.get() {
+            unsafe {
+                CFRunLoopSourceSignal(src as Ref);
+                CFRunLoopWakeUp(rl as Ref);
+            }
+        }
+    }
+
+    /// The main thread, for as long as Lite runs: a window lives nowhere else.
+    pub fn main_loop() -> ! {
+        let mtm = MainThreadMarker::new().expect("the main thread");
+        let app = NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Accessory); // may own windows, no Dock icon
+        unsafe {
+            let mut ctx: SourceContext = zeroed();
+            ctx.perform = Some(woken);
+            let src = CFRunLoopSourceCreate(null_mut(), 0, &mut ctx);
+            let rl = CFRunLoopGetCurrent();
+            CFRunLoopAddSource(rl, src, kCFRunLoopCommonModes);
+            let _ = WAKE.set((rl as usize, src as usize));
+            app.run(); // AppKit's own loop, so macOS gets an answer when it asks us to quit
+        }
+        std::process::exit(0) // nothing is left to wait for
+    }
+
+    /// `show` signalled us: start the crossing, over whatever is still playing.
+    unsafe extern "C" fn woken(_: *mut c_void) {
+        let Some(f) = NEXT.lock().ok().and_then(|mut n| n.take()) else { return };
+        if NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() { return }
+        PLAY.with(|p| *p.borrow_mut() = Play::new(f));
+    }
+
+    /// One picture, 60 times a second, until the drawing has faded out.
+    unsafe extern "C" fn tick(_: Ref, _: *mut c_void) {
+        let over = PLAY.with(|p| p.borrow_mut().as_mut().is_some_and(|play| !play.frame()));
+        if over { PLAY.with(|p| *p.borrow_mut() = None); }
+    }
+
+    /// Where the window goes, in AppKit's coordinates (up from the bottom left of the first screen),
+    /// and where the pointer sits inside it, in points. None: nothing of it is on a screen.
+    fn place(f: &Flash, primary_h: f64) -> Option<(NSRect, f64, f64)> {
+        let half = (200.0 * f.mon.scale) as i32;
+        let (l, t) = ((f.at.0 - half).max(f.mon.l), (f.at.1 - half).max(f.mon.t));
+        let (w, h) = ((f.at.0 + half).min(f.mon.r) - l, (f.at.1 + half).min(f.mon.b) - t);
+        if w <= 0 || h <= 0 { return None; }
+        let frame = NSRect::new(NSPoint::new(l as f64, primary_h - (t + h) as f64), NSSize::new(w as f64, h as f64));
+        Some((frame, (f.at.0 - l) as f64, (f.at.1 - t) as f64))
+    }
+
+    /// The system's accent colour, as Windows takes the colorization colour.
+    fn accent() -> u32 {
+        let c = NSColor::controlAccentColor();
+        let Some(c) = c.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) else { return ACCENT };
+        let v = |f: f64| (f.clamp(0.0, 1.0) * 255.0).round() as u32;
+        v(c.redComponent()) << 16 | v(c.greenComponent()) << 8 | v(c.blueComponent())
+    }
+
+    /// One crossing on the screen: a window the size of the drawing, and the timer that redraws it.
+    struct Play { window: Retained<NSPanel>, view: Retained<NSView>, px: Vec<u32>, art: Art, start: Instant, timer: Ref }
+
+    impl Play {
+        fn new(f: Flash) -> Option<Play> {
+            let mtm = MainThreadMarker::new()?;
+            let primary_h = unsafe { CGDisplayBounds(CGMainDisplayID()) }.h;
+            let (frame, at_x, at_y) = place(&f, primary_h)?;
+            // Clicks go through it, it is never activated, it follows no space, and it stays out of recordings.
+            let window = NSPanel::initWithContentRect_styleMask_backing_defer(
+                NSPanel::alloc(mtm), frame,
+                NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+                NSBackingStoreType::Buffered, false);
+            window.setOpaque(false);
+            window.setBackgroundColor(Some(&NSColor::clearColor()));
+            window.setHasShadow(false);
+            window.setIgnoresMouseEvents(true);
+            window.setLevel(NSScreenSaverWindowLevel);
+            window.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::IgnoresCycle);
+            unsafe { window.setReleasedWhenClosed(false) };
+            window.setSharingType(NSWindowSharingType::None);
+            let view = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, frame.size));
+            view.setWantsLayer(true);
+            window.setContentView(Some(&view));
+            window.orderFrontRegardless();
+
+            // Drawn in real pixels, so it stays sharp on a Retina screen.
+            let k = window.backingScaleFactor();
+            let (w, h) = ((frame.size.width * k) as i32, (frame.size.height * k) as i32);
+            let layer: *mut AnyObject = unsafe { msg_send![&*view, layer] };
+            if !layer.is_null() { unsafe { let _: () = msg_send![layer, setContentsScale: k]; } }
+            let mut play = Play {
+                px: vec![0; (w * h) as usize],
+                art: Art { w, h, at: (at_x * k, at_y * k), side: f.side, leaving: f.leaving, k: f.mon.scale * k, rgb: accent() },
+                start: Instant::now(), timer: null_mut(), window, view,
+            };
+            play.frame(); // the first picture now, not a frame from now
+            play.timer = unsafe { CFRunLoopTimerCreate(null_mut(), CFAbsoluteTimeGetCurrent() + FPS, FPS, 0, 0, tick, null_mut()) };
+            unsafe { CFRunLoopAddTimer(CFRunLoopGetCurrent(), play.timer, kCFRunLoopCommonModes) };
+            Some(play)
+        }
+
+        /// False: it's over.
+        fn frame(&mut self) -> bool {
+            let t = self.start.elapsed().as_secs_f64();
+            if t > SECONDS { return false; }
+            self.art.draw(&mut self.px, t);
+            let (w, h) = (self.art.w as usize, self.art.h as usize);
+            unsafe {
+                let space = CGColorSpaceCreateDeviceRGB();
+                // 2 | 8192: premultiplied alpha first in a little-endian word, which is what Art::put writes.
+                let ctx = CGBitmapContextCreate(self.px.as_mut_ptr() as *mut c_void, w, h, 8, w * 4, space, 2 | 8192);
+                CGColorSpaceRelease(space);
+                if ctx.is_null() { return false; }
+                let img = CGBitmapContextCreateImage(ctx); // takes its own copy of the pixels
+                CGContextRelease(ctx);
+                if img.is_null() { return false; }
+                let layer: *mut AnyObject = msg_send![&*self.view, layer];
+                if !layer.is_null() {
+                    // Straight to the screen: without this, Core Animation fades each picture into the last.
+                    let tr = AnyClass::get(c"CATransaction");
+                    if let Some(tr) = tr {
+                        let _: () = msg_send![tr, begin];
+                        let _: () = msg_send![tr, setDisableActions: true];
+                    }
+                    let _: () = msg_send![layer, setContents: img as *mut AnyObject];
+                    if let Some(tr) = tr { let _: () = msg_send![tr, commit]; }
+                }
+                CGImageRelease(img);
+            }
+            true
+        }
+    }
+
+    impl Drop for Play {
+        fn drop(&mut self) {
+            if !self.timer.is_null() {
+                unsafe {
+                    CFRunLoopTimerInvalidate(self.timer);
+                    CFRelease(self.timer);
+                }
+            }
+            self.window.orderOut(None);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::kvm::{Mon, Side};
+
+        /// Leaving at the right edge of a 1440 × 900 screen: the window is cut to the screen, counted up
+        /// from its bottom left, with the pointer still 200 points into it.
+        #[test]
+        fn the_window_sits_on_the_screen() {
+            let mon = Mon { l: 0, t: 0, r: 1440, b: 900, scale: 1.0 };
+            let f = Flash { at: (1439, 772), side: Some(Side::Right), leaving: true, mon };
+            let (frame, x, y) = place(&f, 900.0).expect("on the screen");
+            assert_eq!((frame.origin.x, frame.origin.y), (1239.0, 0.0));
+            assert_eq!((frame.size.width, frame.size.height), (201.0, 328.0));
+            assert_eq!((x, y), (200.0, 200.0));
+        }
+    }
+}
+
+#[cfg(windows)]
 pub fn start() -> Sender<Flash> {
     let (tx, rx) = channel();
     std::thread::spawn(move || unsafe {
@@ -33,6 +286,7 @@ pub fn start() -> Sender<Flash> {
 }
 
 /// Plays one; Some: the pointer crossed again meanwhile, that one instead.
+#[cfg(windows)]
 unsafe fn play(class: &[u16], f: Flash, rx: &Receiver<Flash>) -> Option<Flash> {
     let mut on: BOOL = 1;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut _ as _, 0);
@@ -159,6 +413,7 @@ mod tests {
     }
 
     /// On the screen for real, at the middle of the right edge: leaving, then arriving over it.
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn plays() {

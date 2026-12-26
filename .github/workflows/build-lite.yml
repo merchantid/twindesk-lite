@@ -1,0 +1,157 @@
+name: Build Lite
+
+# Lite's own tests and builds, kept out of every other push. By hand to try a branch, and on a
+# `lite-v…` tag to publish the release that lite/src/update.rs looks for.
+#
+#   git tag lite-v0.1.0 && git push origin lite-v0.1.0
+#
+# The Mac app has to be signed with the certificate every other release uses (MAC_SIGNING_P12), or
+# macOS asks for Accessibility and Input Monitoring again and Lite refuses the update as signed by
+# someone else. Without the secret a build still happens — for trying, never for a release.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to build (releases come from a tag).
+        required: false
+        default: main
+  push:
+    tags: ['lite-v*']
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: ws, for the tests that speak the protocol
+        run: npm install --no-save ws
+
+      - name: Tests
+        working-directory: lite
+        env:
+          NODE_PATH: ${{ github.workspace }}/node_modules
+        run: |
+          cargo test
+          cargo build
+          node tests/two.mjs target/debug/twindesk-lite
+          node tests/official.cjs target/debug/twindesk-lite
+          node tests/page.cjs target/debug/twindesk-lite out/shots
+
+      # The certificate every release is signed with, so people's permissions carry over the update.
+      # The keychain file itself, because the key inside it may not leave it: it was imported for
+      # /usr/bin/codesign alone, and exporting it asks at the screen. build-mac.sh (through
+      # mac/scripts/signing-identity.sh) picks up the keychain this writes.
+      # MAC_SIGNING_KEYCHAIN: base64 of ~/.twindesk-signing/signing.keychain-db.
+      - name: TwinDesk's own certificate
+        env:
+          KEYCHAIN: ${{ secrets.MAC_SIGNING_KEYCHAIN }}
+        run: |
+          if [ -z "$KEYCHAIN" ]; then
+            case "${{ github.ref }}" in
+              refs/tags/*) echo "::error::No MAC_SIGNING_KEYCHAIN secret: a release has to be signed with the certificate the installed copies know"; exit 1 ;;
+            esac
+            echo "::warning::No MAC_SIGNING_KEYCHAIN secret: signed with a certificate of this run's own, so macOS asks for its permissions again"
+            exit 0
+          fi
+          DIR="$HOME/.twindesk-signing"; KC="$DIR/signing.keychain-db"
+          mkdir -p "$DIR"; chmod 700 "$DIR"
+          echo "$KEYCHAIN" | base64 --decode > "$KC"
+          chmod 600 "$KC"
+          security unlock-keychain -p twindesk "$KC" # as signing-identity.sh has it
+          security find-identity -p codesigning "$KC" | grep -q '"TwinDesk Self-Signed"'
+
+      - name: TwinDesk Lite.app
+        working-directory: lite
+        run: |
+          ./build-mac.sh universal
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          ditto -c -k --keepParent "out/TwinDesk Lite.app" "out/TwinDeskLite-$V-universal.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: twindesk-lite-mac
+          path: |
+            lite/out/*.zip
+            lite/out/shots
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: ws, for the tests that speak the protocol
+        run: npm install --no-save ws
+
+      - name: Tests
+        working-directory: lite
+        env:
+          NODE_PATH: ${{ github.workspace }}\node_modules
+        run: |
+          cargo test
+          cargo build
+          node tests/two.mjs target/debug/twindesk-lite.exe
+          node tests/official.cjs target/debug/twindesk-lite.exe
+
+      # Named …Setup.exe with the version in it: that is the name update.rs asks the release for, and
+      # the name setup.rs takes as "a double click installs" (its exe is its own installer).
+      - name: TwinDeskLite-Setup.exe
+        working-directory: lite
+        run: |
+          cargo build --release
+          mkdir out -Force
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          copy target\release\twindesk-lite.exe "out\TwinDeskLite-$v-Setup.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: twindesk-lite-windows
+          path: lite/out/TwinDeskLite-*-Setup.exe
+
+  # Only for a tag: both files and the SHA256SUMS that every Lite checks its download against.
+  release:
+    if: startsWith(github.ref, 'refs/tags/lite-v')
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: twindesk-lite-*
+          merge-multiple: true
+          path: files
+
+      - name: The tag and the version have to agree
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' lite/Cargo.toml | head -1)
+          TAG=${GITHUB_REF#refs/tags/lite-v}
+          [ "$V" = "$TAG" ] || { echo "::error::tag lite-v$TAG against version $V in lite/Cargo.toml"; exit 1; }
+          echo "V=$V" >> "$GITHUB_ENV"
+
+      - name: SHA256SUMS
+        working-directory: files
+        run: |
+          rm -rf shots
+          ls -l
+          sha256sum TwinDeskLite-* > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF#refs/tags/}" --title "TwinDesk Lite $V" --generate-notes files/*

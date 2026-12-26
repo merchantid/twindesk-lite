@@ -3,6 +3,9 @@ use crate::app::*;
 use crate::kvm::Side;
 use crate::log;
 use crate::win::In;
+
+/// What this computer says it is, in the protocol.
+pub const OS: &str = if cfg!(windows) { "win" } else { "mac" };
 use crate::{files, web};
 use futures_util::{SinkExt, StreamExt};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -203,7 +206,7 @@ async fn guest_pair(app: &App, at: SocketAddr, answer: &mut mpsc::UnboundedRecei
     let until = from_now(60);
     let nonce = hex(16);
     let (id, name) = { let c = app.cfg(); (c.id.clone(), c.name.clone()) };
-    put(&mut ws, json!({"t": "pair.start", "v": 1, "id": id, "name": name, "os": "win", "commit": sha(&from_hex(&nonce).unwrap())})).await?;
+    put(&mut ws, json!({"t": "pair.start", "v": 1, "id": id, "name": name, "os": OS, "commit": sha(&from_hex(&nonce).unwrap())})).await?;
     let m = next(&mut ws, until).await?;
     let theirs = m["nonce"].as_str().filter(|n| m["t"] == "pair.nonce" && n.len() == 32).ok_or(fail("bad_message", "Jawaban tidak dikenal."))?;
     let code = sas(&fp, &nonce, theirs).ok_or(fail("bad_message", "Jawaban tidak dikenal."))?;
@@ -263,7 +266,7 @@ async fn host_pair(app: &Arc<App>, ws: &mut Ws, m: Value, ip: IpAddr) {
             app.live().fails.remove(&ip);
             paired(app, Peer { id, name, os, guest: false, secret: sha(token.as_bytes()), address: ip.to_string(), port: 0, fp: String::new() });
             let (id, name) = { let c = app.cfg(); (c.id.clone(), c.name.clone()) };
-            let _ = put(ws, json!({"t": "pair.ok", "token": token, "macId": id, "macName": name, "os": "win"})).await;
+            let _ = put(ws, json!({"t": "pair.ok", "token": token, "macId": id, "macName": name, "os": OS})).await;
             let _ = timeout(Duration::from_secs(5), ws.next()).await; // the other side closes
         }
         Err(f) => {
@@ -278,7 +281,7 @@ async fn host_pair(app: &Arc<App>, ws: &mut Ws, m: Value, ip: IpAddr) {
 async fn host_pair_go(app: &Arc<App>, ws: &mut Ws, answer: &mut mpsc::UnboundedReceiver<bool>, commit: &str) -> Result<String, Fail> {
     let until = from_now(60);
     let mine = hex(16);
-    put(ws, json!({"t": "pair.nonce", "nonce": mine, "os": "win"})).await?;
+    put(ws, json!({"t": "pair.nonce", "nonce": mine, "os": OS})).await?;
     let m = next(ws, until).await?;
     let bad = || fail("pair_refused", "Kode tidak cocok. Coba lagi.");
     let theirs = m["nonce"].as_str().filter(|n| m["t"] == "pair.reveal" && n.len() == 32).ok_or_else(bad)?;
@@ -347,7 +350,7 @@ pub async fn serve(app: Arc<App>, l: TcpListener, tls: TlsAcceptor) {
                     let Some(peer) = peer else { return refuse(&mut ws, "bad_token", "Not paired with this computer").await };
                     drop(one);
                     let (id, name) = { let c = app.cfg(); (c.id.clone(), c.name.clone()) };
-                    if put(&mut ws, json!({"t": "welcome", "v": 1, "macId": id, "macName": name, "os": "win"})).await.is_err() { return; }
+                    if put(&mut ws, json!({"t": "welcome", "v": 1, "macId": id, "macName": name, "os": OS})).await.is_err() { return; }
                     let f = run(&app, ws, &peer).await;
                     log!("session over: {}", f.code);
                     if app.sess().is_none() { app.live().note = if f.code == "bye" { "Diputuskan dari komputer lain.".into() } else { String::new() }; }
@@ -396,7 +399,7 @@ async fn reach(app: &App, peer: &Peer) -> Result<Ws, Fail> {
         let (mut ws, fp) = match dial(at).await { Ok(x) => x, Err(f) => { last = f; continue } };
         if fp != peer.fp { last = fail("identity", "Identitas komputer lain berubah. Lupakan lalu sambungkan lagi."); continue; }
         let (id, name) = { let c = app.cfg(); (c.id.clone(), c.name.clone()) };
-        let mut hello = json!({"t": "hello", "v": 1, "id": id, "name": name, "os": "win", "token": peer.secret});
+        let mut hello = json!({"t": "hello", "v": 1, "id": id, "name": name, "os": OS, "token": peer.secret});
         if std::mem::take(&mut app.live().takeover) { hello["takeover"] = json!(true); }
         put(&mut ws, hello).await?;
         let m = next(&mut ws, from_now(8)).await?;
@@ -458,7 +461,7 @@ async fn run(app: &Arc<App>, ws: Ws, peer: &Peer) -> Fail {
     if let Some(old) = app.sess.lock().unwrap().replace(s.clone()) { old.end("replaced", "Another connection from this device replaced this one"); }
     log!("connected to {}", peer.name);
     { let mut l = app.live(); l.note.clear(); l.kvm_note.clear(); l.rtt = None; l.want = None; }
-    app.input(In::Connected { swap: peer.os == "mac" });
+    app.input(In::Connected { swap: (peer.os == "mac") != (OS == "mac") });
     let (side, mouse, clip) = { let c = app.cfg(); (c.side, c.mouse, c.clip) };
     if !peer.guest { if let Some(side) = side { s.send(json!({"t": "kvm.layout", "pcSide": side.name(), "along": null})); } }
     s.send(json!({"t": "kvm.link", "on": mouse}));
@@ -532,6 +535,9 @@ pub async fn discover(app: Arc<App>) {
         let make = || -> std::io::Result<UdpSocket> {
             let s = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
             s.set_reuse_address(true)?;
+            // macOS needs this as well before two programs may listen for the same beacons.
+            #[cfg(unix)]
+            s.set_reuse_port(true)?;
             s.set_broadcast(true)?;
             s.set_nonblocking(true)?;
             s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, UDP_PORT)).into())?;
@@ -589,7 +595,7 @@ pub async fn discover(app: Arc<App>) {
 
 fn card(app: &App, t: &str) -> Value {
     let c = app.cfg();
-    json!({"t": t, "v": 1, "id": c.id, "name": c.name, "port": app.port.load(Ordering::Relaxed), "fp": app.fp(), "os": "win"})
+    json!({"t": t, "v": 1, "id": c.id, "name": c.name, "port": app.port.load(Ordering::Relaxed), "fp": app.fp(), "os": OS})
 }
 fn beacon(app: &App) -> Value {
     let mut b = card(app, "beacon");

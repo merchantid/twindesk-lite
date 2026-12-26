@@ -418,6 +418,10 @@ pub fn seal(data: &[u8], on: bool) -> Option<Vec<u8>> {
     }
 }
 
+/// Windows asks for nothing of the sort; on a Mac these two are the event tap's permissions.
+pub fn permissions() -> (bool, bool) { (true, true) }
+pub fn open_privacy(_which: &str) {}
+
 pub fn message(text: &str, ask: bool) -> bool {
     unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("TwinDesk Lite").as_ptr(), if ask { MB_YESNO | MB_ICONQUESTION } else { MB_OK | MB_ICONINFORMATION } | MB_SETFOREGROUND) == IDYES }
 }
