@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TwinDesk Lite</title>
+<style>
+:root{--bg:#fff;--card:#f6f5f3;--line:#e3e1dc;--text:#1f1e1c;--dim:#6b6862;--clay:#b8532f;--on:#fff;--ok:#2f7d4f;--bad:#b3372c;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#191919;--card:#262624;--line:#3a3936;--text:#eeece7;--dim:#a5a29a;--clay:#d97757;--on:#1b1a19;--ok:#6cc08b;--bad:#ef8a7d}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+main{max-width:460px;margin:0 auto;padding:24px 20px 32px}
+h1{font-size:21px;line-height:1.3;font-weight:600;margin:0;overflow-wrap:anywhere}
+h2{font-size:15px;font-weight:600;margin:28px 0 8px}
+p{margin:4px 0 0;color:var(--dim)}
+button,input{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 14px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--dim)}
+button.main{background:var(--clay);border-color:var(--clay);color:var(--on);font-weight:600}
+button.link{border:0;background:none;padding:4px 0;color:var(--dim);text-decoration:underline;text-underline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--clay);outline-offset:2px}
+input[type=text]{width:100%;min-width:0;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 12px}
+.rows{border-top:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);min-height:56px}
+.row>:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.row small{display:block;color:var(--dim);font-size:13px}
+.actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.bad,.row small.bad{color:var(--bad)}
+.code{font-size:44px;line-height:1.2;font-weight:600;letter-spacing:.08em;font-variant-numeric:tabular-nums;margin:20px 0 4px}
+.sw{appearance:none;flex:none;width:44px;height:26px;margin:0;border-radius:13px;background:var(--line);position:relative;cursor:pointer;transition:background .15s}
+.sw::after{content:"";position:absolute;inset:3px auto 3px 3px;width:20px;border-radius:50%;background:#fff;transition:transform .15s}
+.sw:checked{background:var(--clay)}.sw:checked::after{transform:translateX(18px)}
+.map{display:grid;grid-template-columns:1fr 1.15fr 1fr;grid-template-rows:52px 76px 52px;gap:8px;margin-top:12px}
+.map>*{border-radius:10px;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px 8px;font-size:13px;line-height:1.3;overflow:hidden;white-space:normal;overflow-wrap:anywhere}
+.map button{border:1px dashed var(--line);background:none;color:var(--dim)}
+.map button[aria-pressed=true]{border:1px solid var(--clay);background:var(--clay);color:var(--on);font-weight:600}
+.me{grid-area:2/2;background:var(--card);border:1px solid var(--line)}
+[data-side=top]{grid-area:1/2}[data-side=left]{grid-area:2/1}[data-side=right]{grid-area:2/3}[data-side=bottom]{grid-area:3/2}
+.drop{border:1px dashed var(--dim);border-radius:10px;padding:20px;text-align:center;margin-top:12px}
+.drop .actions{justify-content:center;margin-top:12px}
+body.over .drop{border-color:var(--clay);background:var(--card)}
+.bar{height:4px;border-radius:2px;background:var(--line);margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--clay)}
+details{margin-top:28px}
+summary{cursor:pointer;color:var(--dim)}
+#say{position:fixed;left:16px;right:16px;bottom:16px;max-width:428px;margin:0 auto;background:var(--text);color:var(--bg);border-radius:10px;padding:10px 14px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<main>
+  <section id="off" hidden><h1 id="offT"></h1><p id="offP"></p></section>
+
+  <section id="pair" hidden>
+    <h1 id="pairT"></h1><p id="pairP"></p>
+    <div class="code" id="code" hidden></div>
+    <div class="actions"><button class="main" id="pairYes">Kodenya sama</button><button id="pairNo">Batal</button></div>
+  </section>
+
+  <section id="find" hidden>
+    <h1>Sambungkan komputer lain</h1>
+    <p>Buka TwinDesk atau TwinDesk Lite di komputer lain, di jaringan yang sama. Cukup sambungkan dari salah satu komputer.</p>
+    <p class="bad" id="findNote"></p>
+    <h2>Komputer di sekitar</h2>
+    <div class="rows" id="near"></div>
+    <details id="manual"><summary>Komputernya tidak muncul?</summary>
+      <p>Ketik alamat IP komputer lain.</p>
+      <form class="row" id="ipF" style="border:0"><input type="text" id="ip" placeholder="192.168.1.20" aria-label="Alamat IP" autocomplete="off" spellcheck="false"><button>Sambungkan</button></form>
+    </details>
+  </section>
+
+  <section id="have" hidden>
+    <h1 id="haveT"></h1><p id="haveP"></p>
+    <div class="actions" id="haveA"><button class="main" id="connect">Sambungkan</button><button id="disconnect">Putuskan</button></div>
+
+    <div id="live">
+      <h2>Letak komputer lain</h2>
+      <p>Dorong mouse ke sisi itu untuk pindah. Ketuk Alt kanan dua kali untuk kembali.</p>
+      <div class="map" id="map">
+        <button data-side="top">Atas</button><button data-side="left">Kiri</button><div class="me">Komputer ini</div><button data-side="right">Kanan</button><button data-side="bottom">Bawah</button>
+      </div>
+
+      <h2>Kirim file</h2>
+      <div class="drop">Tarik file atau folder ke sini
+        <div class="actions"><button id="pickF">Pilih file</button><button id="pickD">Pilih folder</button></div>
+      </div>
+      <input type="file" id="inF" multiple hidden><input type="file" id="inD" webkitdirectory hidden>
+    </div>
+    <div class="rows" id="xfers" style="margin-top:12px" hidden></div>
+
+    <h2>Yang dibagi</h2>
+    <div class="rows">
+      <label class="row"><span>Mouse dan keyboard</span><input type="checkbox" class="sw" data-set="mouse"></label>
+      <label class="row"><span>Clipboard<small>Salin teks di sini, tempel di sana</small></span><input type="checkbox" class="sw" data-set="clip"></label>
+      <label class="row"><span>Terima file<small>Disimpan ke folder Downloads</small></span><input type="checkbox" class="sw" data-set="files"></label>
+    </div>
+    <p id="full" style="font-size:13px;margin-top:10px">Kalau komputer lain memakai TwinDesk versi lengkap, nyalakan juga pilihan yang sama di sana.</p>
+  </section>
+
+  <details id="more" hidden><summary>Lainnya</summary>
+    <div class="rows" style="margin-top:12px">
+      <label class="row"><span>Jalankan saat Windows menyala</span><input type="checkbox" class="sw" data-set="autostart"></label>
+      <form class="row" id="nameF"><input type="text" id="name" aria-label="Nama komputer ini" maxlength="64" autocomplete="off" spellcheck="false"><button>Ganti nama</button></form>
+    </div>
+    <div class="actions"><button id="forget">Lupakan komputer lain</button><button id="quit">Matikan TwinDesk Lite</button></div>
+    <p id="ver" style="font-size:13px;margin-top:16px"></p>
+  </details>
+</main>
+<div id="say" role="status" hidden></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const show = (id, on) => { $(id).hidden = !on; };
+const text = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; };
+if (location.hash.length > 1) { localStorage.key_ = location.hash.slice(1); history.replaceState(null, '', '/'); }
+const key = localStorage.key_ || '';
+let S = null, quitting = false, sayT = 0, sending = 0;
+
+function say(t) { text('say', t); show('say', true); clearTimeout(sayT); sayT = setTimeout(() => show('say', false), 5000); }
+
+async function api(path, opt = {}) {
+  const r = await fetch('/api/' + path, { ...opt, headers: { 'x-key': key, ...(opt.headers || {}) } });
+  if (r.status === 401) throw Object.assign(new Error('key'), { key: true });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Tidak berhasil');
+  return j;
+}
+async function act(o) {
+  try { const r = await api('do', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o) }); refresh(); return r; }
+  catch (e) { say(e instanceof TypeError ? 'TwinDesk Lite tidak berjalan' : e.message); refresh(); return null; }
+}
+
+function off(t, p) { for (const s of ['pair', 'find', 'have', 'more']) show(s, false); show('off', true); text('offT', t); text('offP', p); }
+
+let busy = false, again = false;
+async function refresh() {
+  if (quitting) return;
+  if (busy) { again = true; return; }
+  busy = true;
+  try { S = await api('state'); draw(); }
+  catch (e) { off(e.key ? 'Buka dari Start Menu' : 'TwinDesk Lite tidak berjalan', e.key ? 'Halaman ini hanya bisa dibuka lewat TwinDesk Lite di Start Menu.' : 'Jalankan TwinDesk Lite dari Start Menu. Halaman ini akan tersambung sendiri.'); }
+  busy = false;
+  if (again) { again = false; refresh(); }
+}
+
+// A list is only rebuilt when it changed, so a button never disappears under the finger.
+const was = {};
+function list(id, data, row) {
+  const j = JSON.stringify(data);
+  if (was[id] === j) return;
+  was[id] = j;
+  $(id).replaceChildren(...data.map(row));
+}
+function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+const size = (b) => b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(0) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1) + ' MB' : (b / 1073741824).toFixed(2) + ' GB';
+const OS = { mac: 'Mac', win: 'Windows', linux: 'Linux' };
+
+function draw() {
+  const { pair: p, peer, link } = S;
+  show('off', false);
+  show('pair', !!p);
+  show('find', !p && !peer);
+  show('have', !p && !!peer);
+  show('more', !p);
+  if (p) {
+    const code = p.phase === 'code' || p.phase === 'waiting';
+    text('pairT', p.phase === 'failed' ? 'Belum tersambung' : p.phase === 'connecting' ? 'Menghubungi ' + p.name : p.host ? p.name + ' ingin tersambung' : 'Samakan kode dengan ' + p.name);
+    text('pairP', p.phase === 'failed' ? p.error : p.phase === 'connecting' ? 'Tunggu sebentar.' : p.phase === 'waiting' ? 'Sekarang setujui juga di ' + p.name + '.' : 'Lanjutkan hanya kalau kode di kedua layar sama.');
+    show('code', code); text('code', p.code.slice(0, 3) + ' ' + p.code.slice(3));
+    show('pairYes', p.phase === 'code'); text('pairNo', p.phase === 'failed' ? 'Kembali' : 'Batal');
+  }
+  if (!peer) {
+    text('findNote', S.note);
+    list('near', S.near.length ? S.near : [null], (d) => {
+      if (!d) return el('div', { className: 'row' }, el('span', { textContent: 'Mencari…' }));
+      return el('div', { className: 'row' }, el('span', {}, d.name || d.address, el('small', { textContent: (OS[d.os] || '') + ' · ' + d.address })),
+        el('button', { textContent: 'Sambungkan', onclick: () => act({ do: 'pair', id: d.id }) }));
+    });
+  } else {
+    const on = link === 'connected', n = peer.name;
+    text('haveT', on ? (S.mode === 'driving' ? 'Mouse sedang di ' + n : S.mode === 'driven' ? 'Sedang dipakai dari ' + n : 'Tersambung ke ' + n) : link === 'stopped' ? 'Terputus dari ' + n : link === 'waiting' ? 'Menunggu ' + n : 'Menyambung ke ' + n);
+    text('haveP', on ? S.kvmNote || (S.rtt === null ? '' : 'Jeda ' + S.rtt + ' ms') : S.note || (link === 'stopped' ? '' : 'Pastikan komputer itu menyala dan di jaringan yang sama.'));
+    show('connect', !on && link !== 'connecting'); show('disconnect', on || link === 'connecting');
+    $('connect').disabled = link === 'waiting' && !peer.near;
+    show('live', on);
+    for (const b of $('map').querySelectorAll('button')) {
+      const mine = b.dataset.side === S.side;
+      b.setAttribute('aria-pressed', mine);
+      b.dataset.word = b.dataset.word || b.textContent;
+      const t = mine ? n : b.dataset.word;
+      if (b.textContent !== t) b.textContent = t;
+      b.title = mine ? '' : 'Taruh ' + n + ' di ' + b.dataset.word.toLowerCase();
+    }
+    show('xfers', S.xfers.length > 0);
+    list('xfers', S.xfers, (x) => {
+      const going = x.state === 'going';
+      const line = (x.out ? 'Dikirim' : 'Diterima') + (x.files > 1 ? ' · ' + x.files + ' file' : '') + ' · ' + (going ? size(x.done) + ' dari ' + size(x.bytes) : size(x.bytes));
+      const info = el('span', {}, x.name, el('small', { textContent: x.error || (going ? line.replace('Dikirim', 'Mengirim').replace('Diterima', 'Menerima') : line), className: x.error ? 'bad' : '' }));
+      if (going) info.append(el('div', { className: 'bar' }, Object.assign(el('i'), { style: 'width:' + (x.bytes ? Math.min(100, x.done / x.bytes * 100) : 0) + '%' })));
+      const r = el('div', { className: 'row' }, info);
+      if (going && x.out) r.append(el('button', { textContent: 'Batal', onclick: () => act({ do: 'cancel', n: x.n }) }));
+      if (x.open) r.append(el('button', { textContent: 'Tampilkan', onclick: () => act({ do: 'reveal', n: x.n }) }));
+      return r;
+    });
+  }
+  for (const i of document.querySelectorAll('[data-set]')) i.checked = S[i.dataset.set];
+  if (document.activeElement !== $('name')) $('name').value = S.name;
+  show('forget', !!peer);
+  text('ver', 'TwinDesk Lite ' + S.version + '. Dibuat dari TwinDesk oleh inukaasith, lisensi GPL-3.0.');
+}
+
+$('pairYes').onclick = () => act({ do: 'answer', ok: true });
+$('pairNo').onclick = () => act({ do: 'answer', ok: false });
+$('connect').onclick = async () => { if (await act({ do: 'connect' }) && S.link === 'waiting') say('Meminta ' + S.peer.name + ' menyambung…'); };
+$('disconnect').onclick = () => act({ do: 'disconnect' });
+$('forget').onclick = () => { if (confirm('Lupakan ' + S.peer.name + '? Untuk tersambung lagi, kodenya perlu disamakan dari awal.')) act({ do: 'forget' }); };
+$('quit').onclick = async () => { quitting = true; if (await act({ do: 'quit' })) off('TwinDesk Lite dimatikan', 'Jalankan lagi dari Start Menu kapan saja. Jendela ini boleh ditutup.'); else quitting = false; };
+$('ipF').onsubmit = (e) => { e.preventDefault(); act({ do: 'pair', address: $('ip').value }); };
+$('nameF').onsubmit = (e) => { e.preventDefault(); $('name').blur(); act({ do: 'set', name: $('name').value }).then((r) => r && say('Nama disimpan')); };
+$('map').onclick = (e) => { const s = e.target.closest('button'); if (s) act({ do: 'set', side: s.dataset.side }); };
+document.addEventListener('change', (e) => { const k = e.target.dataset && e.target.dataset.set; if (k) act({ do: 'set', [k]: e.target.checked }); });
+
+// ---- files ----
+$('pickF').onclick = () => $('inF').click();
+$('pickD').onclick = () => $('inD').click();
+for (const id of ['inF', 'inD']) $(id).onchange = () => { send([...$(id).files].map((f) => ({ file: f, rel: f.webkitRelativePath || f.name }))); $(id).value = ''; };
+
+let last = Promise.resolve();
+function send(files) {
+  if (!files.length) return say('Tidak ada file di situ');
+  sending++;
+  last = last.then(() => sendNow(files)).catch((e) => say(e.message)).finally(() => { sending--; });
+}
+async function sendNow(files) {
+  const tops = new Set(files.map((f) => f.rel.split('/')[0]));
+  const b = await act({ do: 'begin', files: files.length, bytes: files.reduce((s, f) => s + f.file.size, 0), name: tops.size === 1 ? [...tops][0] : files.length + ' file' });
+  if (!b) return;
+  for (let i = 0; i < files.length; i++) {
+    const { file, rel } = files[i];
+    await api('send?' + new URLSearchParams({ n: b.n, i, size: file.size, rel }), { method: 'POST', body: file, headers: { 'content-type': 'application/octet-stream' } });
+  }
+  refresh();
+}
+addEventListener('beforeunload', (e) => { if (sending) e.preventDefault(); });
+
+let depth = 0;
+const files = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+addEventListener('dragenter', (e) => { if (files(e)) { depth++; document.body.classList.add('over'); } });
+addEventListener('dragleave', (e) => { if (files(e) && --depth <= 0) { depth = 0; document.body.classList.remove('over'); } });
+addEventListener('dragover', (e) => { if (files(e)) e.preventDefault(); });
+addEventListener('drop', async (e) => {
+  if (!files(e)) return;
+  e.preventDefault();
+  depth = 0; document.body.classList.remove('over');
+  const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!S || S.link !== 'connected') return say('Belum tersambung ke komputer lain');
+  const out = [];
+  const walk = async (en, path) => {
+    if (en.isFile) return out.push({ file: await new Promise((y, n) => en.file(y, n)), rel: path + en.name });
+    const r = en.createReader();
+    for (;;) { const part = await new Promise((y, n) => r.readEntries(y, n)); if (!part.length) break; for (const x of part) await walk(x, path + en.name + '/'); }
+  };
+  try { for (const en of entries) await walk(en, ''); send(out); } catch (_) { say('File itu tidak bisa dibaca'); }
+});
+
+refresh();
+setInterval(refresh, 1000);
+</script>
+</html>
