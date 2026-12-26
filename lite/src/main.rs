@@ -87,6 +87,7 @@ async fn run(hidden: bool) -> Result<(), String> {
     tokio::spawn(net::keep_connected(a.clone()));
     tokio::spawn(net::discover(a.clone()));
     tokio::spawn(web::serve(a.clone(), ui));
+    update::tidy();
     tokio::spawn(update::run());
     if app::env("PRINT_KEY").is_some() { println!("key {}", a.cfg().ui_key); }
     if !hidden { web::open(&a); }

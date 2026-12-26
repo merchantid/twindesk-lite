@@ -137,9 +137,22 @@ fn later(app: &Path) {
 #[cfg(windows)]
 fn later(exe: &Path) {
     // ping stands in for sleep, which Windows has no command for.
-    let line = format!("ping -n 3 127.0.0.1 >nul & start \"\" \"{}\" --hidden", exe.display());
-    let _ = win::quiet("cmd").args(["/c", &line]).spawn();
+    // raw_cmd, as cmd doesn't read the \" that Command puts for a quote: it then never started again.
+    if let Err(e) = win::raw_cmd(&restart(exe)) { crate::log!("update: not started again: {e}"); }
 }
+
+#[cfg(windows)]
+fn restart(exe: &Path) -> String { format!("/c ping -n 3 127.0.0.1 >nul & start \"\" \"{}\" --hidden", exe.display()) }
+
+/// After an update: the program before it goes, and the list of apps in Windows says the new version.
+#[cfg(windows)]
+pub fn tidy() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let _ = std::fs::remove_file(exe.with_extension("old"));
+    crate::setup::say_version(&exe);
+}
+#[cfg(not(windows))]
+pub fn tidy() {}
 
 /// Mac: the whole app folder, because the settings page and the icon live in it too.
 #[cfg(not(windows))]
@@ -199,6 +212,22 @@ fn swap(file: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The very line that starts Lite again, through the real cmd, with a space in the path as many names have.
+    #[cfg(windows)]
+    #[test]
+    fn starts_again_after_an_update() {
+        let dir = std::env::temp_dir().join(format!("tdlite up {}", app::hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (bat, ran) = (dir.join("lite.cmd"), dir.join("ran.txt"));
+        std::fs::write(&bat, "@echo %1>\"%~dp0ran.txt\"\r\n@exit\r\n").unwrap();
+        win::raw_cmd(&restart(&bat)).unwrap().wait().unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(8);
+        while std::fs::read_to_string(&ran).unwrap_or_default().is_empty() && std::time::Instant::now() < end { std::thread::sleep(Duration::from_millis(50)); }
+        assert_eq!(std::fs::read_to_string(&ran).unwrap_or_default().trim(), "--hidden");
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn counts_versions_as_numbers_not_text() {

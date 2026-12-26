@@ -38,6 +38,14 @@ pub fn set_autostart(on: bool) -> bool {
     if on { win::reg_set(RUN, "TwinDeskLite", &format!("\"{}\" run --hidden", exe.display())) } else { win::reg_drop(RUN, "TwinDeskLite") }
 }
 
+/// Only for the installed copy, whose entry it is.
+#[cfg(windows)]
+pub fn say_version(exe: &std::path::Path) {
+    if exe == home().join(EXE) && win::reg_get(GONE, "DisplayVersion").is_some_and(|v| v != env!("CARGO_PKG_VERSION")) {
+        win::reg_set(GONE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
+    }
+}
+
 /// One request to the Lite that is running. None: none is.
 pub fn tell(body: &str) -> Option<()> {
     let port: u16 = std::fs::read_to_string(data_dir().join("ui.port")).ok()?.trim().parse().ok()?;
@@ -87,7 +95,9 @@ pub fn uninstall(quiet: bool) {
     win::reg_drop_key(GONE);
     if !quiet { win::shell("runas", "netsh", &format!("advfirewall firewall delete rule name=\"{RULE}\""), false); }
     for f in ["config.bin", "config.new", "ui.port", "lite.log", "lite.old.log"] { let _ = std::fs::remove_file(data_dir().join(f)); }
+    let _ = std::fs::remove_dir_all(data_dir().join("update")); // a downloaded update that was never installed
     let _ = std::fs::remove_dir(data_dir());
+    for f in ["old", "staged"] { let _ = std::fs::remove_file(home().join(EXE).with_extension(f)); }
     if !quiet { win::message("TwinDesk Lite sudah dihapus.", false); }
     // Windows can't delete a running program: a moment after we're gone. Only our file, and its folder if empty.
     let _ = win::raw_cmd(&format!("/c ping -n 3 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", home().join(EXE).display(), home().display()));
