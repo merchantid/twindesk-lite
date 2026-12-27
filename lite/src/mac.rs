@@ -156,7 +156,7 @@ pub struct Hooks { pub out: Box<dyn Fn(Out)>, pub silent_ms: Box<dyn Fn() -> u64
 struct W { kvm: Kvm, os: MacOs, rx: Receiver<In>, clip: bool, connected: bool, clip_last: String, clip_count: isize, side: Option<Side>, mouse: bool }
 
 struct MacOs {
-    hooks: Hooks, tap: Ref, tap_src: Ref, source: Ref, mons: Vec<Mon>,
+    hooks: Hooks, tap: Ref, tap_src: Ref, source: Ref,
     timer: Ref, pulsing: bool, last_tick: u32, last_clip: u32, tick_on: bool,
     hidden: bool, held_mods: HashSet<String>, held_keys: HashSet<u16>, caps: bool, wheel: (f64, f64),
 }
@@ -179,7 +179,7 @@ pub fn start(side: Option<Side>, mouse: bool, clip: bool, make: impl FnOnce() ->
     let (wake_tx, wake_rx) = channel();
     std::thread::spawn(move || unsafe {
         let os = MacOs {
-            hooks: make(), tap: null_mut(), tap_src: null_mut(), source: CGEventSourceCreate(1), mons: monitors(),
+            hooks: make(), tap: null_mut(), tap_src: null_mut(), source: CGEventSourceCreate(1),
             timer: null_mut(), pulsing: false, last_tick: 0, last_clip: 0, tick_on: false,
             hidden: false, held_mods: HashSet::new(), held_keys: HashSet::new(), caps: false, wheel: (0.0, 0.0),
         };
@@ -405,7 +405,9 @@ impl MacOs {
 impl Os for MacOs {
     fn now(&self) -> u64 { ticks() as u64 }
     fn send(&mut self, m: Value) { (self.hooks.out)(Out::Send(m)) }
-    fn monitors(&self) -> Vec<Mon> { self.mons.clone() }
+    // Dibaca ulang setiap kali: macOS tidak punya pesan seperti WM_DISPLAYCHANGE, jadi daftar yang
+    // disimpan jadi basi begitu layar dicabut, dipasang, atau resolusinya diganti.
+    fn monitors(&self) -> Vec<Mon> { monitors() }
 
     fn cursor(&self) -> (i32, i32) {
         unsafe {
@@ -426,7 +428,6 @@ impl Os for MacOs {
     }
 
     fn capture(&mut self, on: bool, back: (i32, i32)) {
-        self.mons = monitors(); // a screen may have come or gone since the last crossing
         if on {
             // The pointer stays where it is and stops moving; its deltas still reach the tap.
             unsafe { CGAssociateMouseAndMouseCursorPosition(0) };
@@ -439,8 +440,8 @@ impl Os for MacOs {
     }
 
     fn flash(&mut self, at: (i32, i32), side: Option<Side>, leaving: bool) {
-        let Some(mon) = self.mons.iter().find(|m| at.0 >= m.l && at.0 < m.r && at.1 >= m.t && at.1 < m.b) else { return };
-        crate::flash::show(Flash { at, side, leaving, mon: *mon });
+        let Some(mon) = monitors().into_iter().find(|m| at.0 >= m.l && at.0 < m.r && at.1 >= m.t && at.1 < m.b) else { return };
+        crate::flash::show(Flash { at, side, leaving, mon });
     }
 
     fn button(&mut self, b: u8, down: bool) {
