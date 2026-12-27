@@ -108,7 +108,7 @@ summary{cursor:pointer;color:var(--dim)}
       <label class="row"><span id="autoT">Jalankan saat komputer menyala</span><input type="checkbox" class="sw" data-set="autostart"></label>
       <form class="row" id="nameF"><input type="text" id="name" aria-label="Nama komputer ini" maxlength="64" autocomplete="off" spellcheck="false"><button>Ganti nama</button></form>
     </div>
-    <div class="actions" id="upd" hidden><button id="update">Pasang pembaruan</button><span id="updT" style="font-size:13px;align-self:center"></span></div>
+    <div class="actions"><button id="check">Periksa pembaruan</button><button id="update" hidden>Pasang pembaruan</button><span id="updT" style="font-size:13px;align-self:center"></span></div>
     <div class="actions"><button id="forget">Lupakan komputer lain</button><button id="quit">Matikan TwinDesk Lite</button></div>
     <p id="ver" style="font-size:13px;margin-top:16px"></p>
   </details>
@@ -222,7 +222,7 @@ function draw() {
   for (const i of document.querySelectorAll('[data-set]')) i.checked = S[i.dataset.set];
   if (document.activeElement !== $('name')) $('name').value = S.name;
   show('forget', !!peer);
-  show('upd', !!S.update);
+  show('update', !!S.update);
   if (S.update) { text('updT', 'versi ' + S.update + ' sudah diunduh'); if (!told) { told = true; $('more').open = true; } }
   text('ver', 'TwinDesk Lite ' + S.version + '. Dibuat dari TwinDesk oleh inukaasith, lisensi GPL-3.0.');
 }
@@ -234,6 +234,14 @@ $('disconnect').onclick = () => act({ do: 'disconnect' });
 $('forget').onclick = () => { if (confirm('Lupakan ' + S.peer.name + '? Untuk tersambung lagi, kodenya perlu disamakan dari awal.')) act({ do: 'forget' }); };
 $('permAx').onclick = () => act({ do: 'privacy', which: 'accessibility' });
 $('permIn').onclick = () => act({ do: 'privacy', which: 'input' });
+$('check').onclick = async () => {
+  $('check').disabled = true;
+  text('updT', 'Memeriksa…');
+  const r = await act({ do: 'check' });
+  $('check').disabled = false;
+  if (r) text('updT', r.update ? 'versi ' + r.update + ' sudah diunduh' : 'Sudah versi terbaru');
+  else text('updT', '');
+};
 $('update').onclick = async () => {
   if (!confirm('Pasang versi ' + S.update + '? TwinDesk Lite berhenti sebentar, lalu jalan lagi sendiri.')) return;
   quitting = true;

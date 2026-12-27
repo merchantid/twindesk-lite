@@ -150,6 +150,11 @@ async fn act(State(app): A, Json(m): Json<Value>) -> Response {
             match p.filter(|p| p.exists()) { Some(p) => win::reveal(&p), None => return no("File sudah dipindah atau dihapus") }
         }
         "privacy" => win::open_privacy(m["which"].as_str().unwrap_or("")),
+        "check" => return match tokio::task::spawn_blocking(update::check).await {
+            Ok(Ok(())) => Json(json!({"ok": true, "update": update::ready()})).into_response(),
+            Ok(Err(e)) => no(&e),
+            Err(e) => no(&format!("Pemeriksaan berhenti: {e}")),
+        },
         "update" => return match update::install() { Ok(()) => { app.quit.notify_one(); yes() } Err(e) => no(&e) },
         "quit" => app.quit.notify_one(),
         _ => return no("?"),

@@ -64,8 +64,9 @@ fn asset<'a>(release: &'a Value, name: &str) -> Option<&'a str> {
 }
 
 /// Asks GitHub, and downloads the new version if there is one. Ok(()) with nothing done is the usual
-/// answer: no newer release, or this one is already waiting.
-fn check() -> Result<(), String> {
+/// answer: no newer release, or this one is already waiting. Also the settings page's own button, so
+/// nobody has to wait out the six hours after a release.
+pub fn check() -> Result<(), String> {
     let repo = app::env("UPDATE_REPO").unwrap_or_else(|| REPO.into());
     let body = get(&format!("https://api.github.com/repos/{repo}/releases?per_page=20"), "30", None)?;
     let releases: Value = serde_json::from_slice(&body).map_err(|e| format!("releases: {e}"))?;
