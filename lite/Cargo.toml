@@ -1,6 +1,6 @@
 [package]
 name = "twindesk-lite"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "TwinDesk Lite: mouse, keyboard, clipboard and files between two computers. Settings open in the browser."

@@ -128,6 +128,26 @@ pub fn install() -> Result<(), String> {
     Ok(())
 }
 
+/// This program as something that can be started again: the app folder on Mac, the exe on Windows.
+#[cfg(not(windows))]
+fn me() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent())
+        .filter(|p| p.extension().is_some_and(|e| e == "app"))
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| "Yang jalan bukan TwinDesk Lite.app, jadi harus dijalankan ulang sendiri".into())
+}
+
+#[cfg(windows)]
+fn me() -> Result<PathBuf, String> { std::env::current_exe().map_err(|e| e.to_string()) }
+
+/// The settings page's own button: Lite stops and comes back, which is also its quickest way to look
+/// for a release (it checks a few seconds after every start).
+pub fn restart() -> Result<(), String> {
+    later(&me()?);
+    Ok(())
+}
+
 /// Starts the new copy once this one is gone: it holds the single-instance lock until it exits.
 #[cfg(not(windows))]
 fn later(app: &Path) {
@@ -158,10 +178,7 @@ pub fn tidy() {}
 /// Mac: the whole app folder, because the settings page and the icon live in it too.
 #[cfg(not(windows))]
 fn swap(file: &Path) -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let app = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent())
-        .filter(|p| p.extension().is_some_and(|e| e == "app"))
-        .ok_or("Yang jalan bukan TwinDesk Lite.app, jadi pembaruan harus disalin sendiri")?;
+    let app = &me()?;
     let staging = app.with_file_name(".twindesk-lite-update"); // beside it: renaming only works on one disk
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| format!("Tidak bisa menulis di {}: {e}", staging.display()))?;

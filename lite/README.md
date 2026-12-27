@@ -32,7 +32,7 @@ Ambil seluruh repo, bukan `lite/` saja: ikonnya ada di `shared/`.
 
 ## Pembaruan
 
-Lite melihat rilis `lite-v…` terbaru di GitHub 15 detik sesudah mulai, lalu tiap 6 jam. Versi baru diunduh sendiri dan dicocokkan dengan `SHA256SUMS` rilis itu; pemasangannya menunggu klik **Pasang pembaruan** di halaman setelan, karena memasang berarti Lite berhenti sebentar. **Periksa pembaruan** di halaman yang sama menanyakannya sekarang juga, tanpa menunggu giliran enam jam berikutnya. Di Mac seluruh `TwinDesk Lite.app` ditukar (ditolak kalau tanda tangannya bukan sertifikat yang sama, supaya izin macOS tidak hangus); di Windows exe-nya yang ditukar. `TDLITE_NO_UPDATE=1` mematikannya, `TDLITE_UPDATE_REPO=pemilik/nama` mengarahkannya ke repo lain.
+Lite melihat rilis `lite-v…` terbaru di GitHub 15 detik sesudah mulai, lalu tiap 6 jam. Versi baru diunduh sendiri dan dicocokkan dengan `SHA256SUMS` rilis itu; pemasangannya menunggu klik **Pasang pembaruan** di halaman setelan, karena memasang berarti Lite berhenti sebentar. **Periksa pembaruan** di halaman yang sama menanyakannya sekarang juga, tanpa menunggu giliran enam jam berikutnya, dan **Jalankan ulang** mematikan Lite lalu membukanya lagi sendiri. Di Mac seluruh `TwinDesk Lite.app` ditukar (ditolak kalau tanda tangannya bukan sertifikat yang sama, supaya izin macOS tidak hangus); di Windows exe-nya yang ditukar. `TDLITE_NO_UPDATE=1` mematikannya, `TDLITE_UPDATE_REPO=pemilik/nama` mengarahkannya ke repo lain.
 
 Menerbitkan rilis lewat GitHub Actions (gratis tanpa batas menit untuk repo publik, runner macOS sekalian):
 

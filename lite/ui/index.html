@@ -109,7 +109,7 @@ summary{cursor:pointer;color:var(--dim)}
       <form class="row" id="nameF"><input type="text" id="name" aria-label="Nama komputer ini" maxlength="64" autocomplete="off" spellcheck="false"><button>Ganti nama</button></form>
     </div>
     <div class="actions"><button id="check">Periksa pembaruan</button><button id="update" hidden>Pasang pembaruan</button><span id="updT" style="font-size:13px;align-self:center"></span></div>
-    <div class="actions"><button id="forget">Lupakan komputer lain</button><button id="quit">Matikan TwinDesk Lite</button></div>
+    <div class="actions"><button id="forget">Lupakan komputer lain</button><button id="restart">Jalankan ulang</button><button id="quit">Matikan TwinDesk Lite</button></div>
     <p id="ver" style="font-size:13px;margin-top:16px"></p>
   </details>
 </main>
@@ -246,6 +246,11 @@ $('update').onclick = async () => {
   if (!confirm('Pasang versi ' + S.update + '? TwinDesk Lite berhenti sebentar, lalu jalan lagi sendiri.')) return;
   quitting = true;
   if (await act({ do: 'update' })) off('TwinDesk Lite sedang diperbarui', 'Versi barunya terbuka sendiri sebentar lagi. Jendela ini boleh ditutup.');
+  else quitting = false;
+};
+$('restart').onclick = async () => {
+  quitting = true;
+  if (await act({ do: 'restart' })) off('TwinDesk Lite dijalankan ulang', 'Beberapa detik lagi jalan lagi sendiri, sekalian memeriksa pembaruan. Muat ulang halaman ini sebentar lagi.');
   else quitting = false;
 };
 $('quit').onclick = async () => { quitting = true; if (await act({ do: 'quit' })) off('TwinDesk Lite dimatikan', 'Jalankan lagi kapan saja. Jendela ini boleh ditutup.'); else quitting = false; };

@@ -155,6 +155,7 @@ async fn act(State(app): A, Json(m): Json<Value>) -> Response {
             Ok(Err(e)) => no(&e),
             Err(e) => no(&format!("Pemeriksaan berhenti: {e}")),
         },
+        "restart" => return match update::restart() { Ok(()) => { app.quit.notify_one(); yes() } Err(e) => no(&e) },
         "update" => return match update::install() { Ok(()) => { app.quit.notify_one(); yes() } Err(e) => no(&e) },
         "quit" => app.quit.notify_one(),
         _ => return no("?"),
