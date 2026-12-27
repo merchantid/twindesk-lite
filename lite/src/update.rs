@@ -159,11 +159,11 @@ fn later(app: &Path) {
 fn later(exe: &Path) {
     // ping stands in for sleep, which Windows has no command for.
     // raw_cmd, as cmd doesn't read the \" that Command puts for a quote: it then never started again.
-    if let Err(e) = win::raw_cmd(&restart(exe)) { crate::log!("update: not started again: {e}"); }
+    if let Err(e) = win::raw_cmd(&restart_line(exe)) { crate::log!("update: not started again: {e}"); }
 }
 
 #[cfg(windows)]
-fn restart(exe: &Path) -> String { format!("/c ping -n 3 127.0.0.1 >nul & start \"\" \"{}\" --hidden", exe.display()) }
+fn restart_line(exe: &Path) -> String { format!("/c ping -n 3 127.0.0.1 >nul & start \"\" \"{}\" --hidden", exe.display()) }
 
 /// After an update: the program before it goes, and the list of apps in Windows says the new version.
 #[cfg(windows)]
@@ -239,7 +239,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (bat, ran) = (dir.join("lite.cmd"), dir.join("ran.txt"));
         std::fs::write(&bat, "@echo %1>\"%~dp0ran.txt\"\r\n@exit\r\n").unwrap();
-        win::raw_cmd(&restart(&bat)).unwrap().wait().unwrap();
+        win::raw_cmd(&restart_line(&bat)).unwrap().wait().unwrap();
         let end = std::time::Instant::now() + Duration::from_secs(8);
         while std::fs::read_to_string(&ran).unwrap_or_default().is_empty() && std::time::Instant::now() < end { std::thread::sleep(Duration::from_millis(50)); }
         assert_eq!(std::fs::read_to_string(&ran).unwrap_or_default().trim(), "--hidden");
